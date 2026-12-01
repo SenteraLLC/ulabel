@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented here.
 
+## [0.34.1] - Dec 1st, 2026
+#### Changed
+- Import individual `turf` modules rather than broadly to reduce bundle size
+- Playwright e2e test optimizations
+  - Only record video on the first retry
+  - Local runs use default `workers` (half of available CPU cores)
+  - Break each browser into a job and run jobs in parallel
+  - Skip returning `window.ulabel` from `wait_for_ulabel_init`;
+    serializing the whole ULabel instance is slow
+
 ## [0.34.0] - Dec 1st, 2026
 #### Added
 - The selection bulk menu now covers the remaining single-annotation items except `Details`, each one undo step:
