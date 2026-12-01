@@ -15,6 +15,7 @@ import {
     TBAR_SVG,
     POLYLINE_SVG,
     WHOLE_IMAGE_SVG,
+    GLOBAL_SVG,
 } from "../../src/blobs";
 
 // Eye icon for the per-entry isolate button; `currentColor` follows the theme
@@ -682,8 +683,10 @@ export class AnnotationListToolboxItem extends ToolboxItem {
                 svg = POLYLINE_SVG;
                 break;
             case "whole-image":
-            case "global":
                 svg = WHOLE_IMAGE_SVG;
+                break;
+            case "global":
+                svg = GLOBAL_SVG;
                 break;
             default:
                 svg = BBOX_SVG; // fallback

@@ -166,6 +166,12 @@ export class Configuration {
     public confidence_card_classes: number = 1;
     // Callback returning extra plain-text lines for the confidence card; called once per hovered annotation
     public hover_card_text: ((annotation: ULabelAnnotation, subtask_key: string) => string | string[] | null) | null = null;
+    // Corner of the image holding the whole-image/global annotation chips
+    public nonspatial_panel_position: "top-left" | "top-right" | "bottom-left" | "bottom-right" = "top-right";
+    // Whether whole-image/global chips show a note field; existing notes are kept either way
+    public nonspatial_notes: boolean = true;
+    // Initial state of the chip panel's "Show current subtask only" checkbox; the user's saved choice wins
+    public nonspatial_panel_current_subtask_only: boolean = false;
     // Configuration for the annotation task itself
     public image_data: ImageData | null = null;
     public allow_soft_id: boolean = false;

@@ -17,11 +17,27 @@ All notable changes to this project will be documented here.
   - An option with empty `targets` adds its mask as a new object, classed and linked like `Copy to`. Options doing the same thing (same subtask, resolved targets, mask, and for new objects the frame and class) show once and apply once (`duplicate_of` in `get_merge_options()`). A selection item shows once too when every selected annotation's option under it does the same as under an earlier item.
   - The selection menu counts merges (`(3 merges)`, or `(2 of 3 merges)` when some selected annotations have no such option), with a tooltip.
   - New `get_merge_options()` and `apply_merge_options(merges, overlap?)`, recorded as undoable `apply_merge_option` actions on the target subtask, one undo step per click. Copies drop the meta entry.
+- Whole-image and global annotations are shown as compact chips in an "Image labels" panel, grouped by subtask (see [Whole-image and global annotations](api_spec.md#whole-image-and-global-annotations)):
+  - Each chip shows the top class name and, below `1`, its confidence. Hovering it shows the runner-up confidences and `hover_card_text` lines.
+  - New `nonspatial_panel_position` config option (default `"top-right"`) and `set_nonspatial_panel_collapsed(collapsed)`. The panel collapses from its header and remembers it.
+  - New `nonspatial_notes` config option (default `true`). `false` hides the note field; existing notes are kept and submitted.
+  - A `Show current subtask only` checkbox in the panel header (with more than one such subtask) shows only the current subtask's chips. New `nonspatial_panel_current_subtask_only` config option (default `false`) sets its initial state; the user's choice is remembered. New `set_nonspatial_panel_current_subtask_only(current_only)`.
+  - New `image-classification.html` demo.
 
 #### Changed
 - **Breaking:** `on_isolate_change(subtask_key, annotation_ids)` now receives an array of ids (or `null`) instead of a single id. A single isolation arrives as `[annotation_id]`.
 - **Breaking:** `get_isolated_annotation_id()` is removed; use `get_isolated_annotation_ids()`.
 - Context menu: `Erase from` is now `Erase pixels from` and `Delete from` is now `Delete annotation from` / `Delete <n> annotations from` (`Delete annotations from…` with several subtasks), so the two read differently. Both have a tooltip saying how many linked annotations they trim or delete.
+- Whole-image and global annotations:
+  - The colour comes from the highest-confidence class instead of the first class with any confidence, also with `allow_soft_id`.
+  - Class focus and edit focus dim them instead of hiding them. They follow isolation and hidden subtasks.
+  - Read-only subtasks no longer show `+`, and a read-only annotation with no note shows no note field.
+  - Right-clicking one opens the context menu. Right-clicking it or using its buttons switches to its subtask first.
+  - They're no longer limited to 4 subtasks, stay visible when the toolbox is collapsed, and no longer expand over the image on hover.
+  - The mode label reads `Whole Image` instead of `Whole Frame`, and global annotations get their own icon in the Annotation List.
+
+#### Fixed
+- Typing in a whole-image / global note no longer triggers ULabel keybinds (e.g. switching annotation mode or undoing an annotation). `Escape` leaves the note.
 
 ## [0.33.0] - Nov 13th, 2026
 #### Added

@@ -95,6 +95,15 @@ import {
     apply_merge_option__undo,
     apply_merge_option__redo,
 } from "../build/merge";
+import {
+    get_nonspatial_annotation_color,
+    draw_nonspatial_annotation,
+    redraw_nonspatial_annotations,
+    clear_nonspatial_annotation,
+    update_nonspatial_panel,
+    set_nonspatial_panel_collapsed,
+    set_nonspatial_panel_current_subtask_only,
+} from "../build/nonspatial";
 import { get_idd_string } from "../build/html_builder";
 import { SubmitButtons } from "../build/toolbox_items/submit_buttons";
 
@@ -109,8 +118,6 @@ import { v4 as uuidv4 } from "uuid";
 
 import {
     COLORS,
-    WHOLE_IMAGE_SVG,
-    GLOBAL_SVG,
     FRONT_Z_INDEX,
     BACK_Z_INDEX,
     OVERLAY_BELOW_ANNOTATIONS_Z_INDEX,
@@ -1260,6 +1267,7 @@ export class ULabel {
         }
         $("#" + this.config["container_id"] + " .deprecated-focus-banner")
             .toggleClass("ulabel-hidden", this.get_current_subtask()?.["focus_deprecated"] !== true);
+        update_nonspatial_panel(this);
     }
 
     /**
@@ -1313,6 +1321,8 @@ export class ULabel {
             // A layer at opacity 0 is hidden, and hidden annotations can't stay selected
             if (opacity === 0) refresh_selection(this, st_key);
         }
+        // Hidden layers hide their non-spatial chips too
+        update_nonspatial_panel(this);
     }
 
     /**
@@ -1357,15 +1367,8 @@ export class ULabel {
         }
         subtask["read_only"] = read_only;
 
-        // Non-spatial rows bake their read-only controls in at creation
-        for (const annotation_id of subtask["annotations"]["ordering"]) {
-            const annotation = subtask["annotations"]["access"][annotation_id];
-            if (!NONSPATIAL_MODES.includes(annotation["spatial_type"])) continue;
-            if ($(`div#${this.get_nonspatial_annotation_element_id(annotation_id)}`).length === 0) continue;
-            this.clear_nonspatial_annotation(annotation_id);
-            const svg_obj = annotation["spatial_type"] === "whole-image" ? WHOLE_IMAGE_SVG : GLOBAL_SVG;
-            this.draw_nonspatial_annotation(annotation, svg_obj, subtask_key);
-        }
+        // Non-spatial chips rebuild with or without their edit controls
+        redraw_nonspatial_annotations(this, subtask_key);
     }
 
     /**
@@ -1825,14 +1828,25 @@ export class ULabel {
         }
         let new_name = el.attr("amdname");
         $("#" + this.config["toolbox_id"] + " .current_mode").html(new_name);
-        const current_stk = this.get_current_subtask_key();
-        const current_st = this.get_current_subtask();
-        $(`div.frame_annotation_dialog:not(.fad_st__${current_stk})`).removeClass("active");
-        if (["whole-image", "global"].includes(current_st["state"]["annotation_mode"])) {
-            $(`div.frame_annotation_dialog.fad_st__${current_stk}`).addClass("active");
-        } else {
-            $("div.frame_annotation_dialog").removeClass("active");
-        }
+        update_nonspatial_panel(this);
+    }
+
+    /**
+     * Collapse or expand the whole-image/global annotation chip panel.
+     * The choice persists in local storage.
+     * @param {boolean} collapsed
+     */
+    set_nonspatial_panel_collapsed(collapsed) {
+        set_nonspatial_panel_collapsed(this, collapsed === true);
+    }
+
+    /**
+     * Show only the current subtask's whole-image/global annotations in the chip
+     * panel, or every subtask's. The choice persists in local storage.
+     * @param {boolean} current_only
+     */
+    set_nonspatial_panel_current_subtask_only(current_only) {
+        set_nonspatial_panel_current_subtask_only(this, current_only === true);
     }
 
     toggle_delete_class_id_in_toolbox() {
@@ -2437,25 +2451,7 @@ export class ULabel {
     }
 
     get_non_spatial_annotation_color(clf_payload, subtask = null) {
-        if (this.config["allow_soft_id"]) {
-            // not currently supported;
-            return this.config["default_annotation_color"];
-        }
-        let crst = this.get_current_subtask_key();
-        if (subtask != null) {
-            crst = subtask;
-        }
-        let col_payload = JSON.parse(JSON.stringify(this.subtasks[crst]["state"]["id_payload"])); // BOOG
-        if (clf_payload != null) {
-            col_payload = clf_payload;
-        }
-
-        for (let i = 0; i < col_payload.length; i++) {
-            if (col_payload[i]["confidence"] > 0) {
-                return this.subtasks[crst]["class_defs"][i]["color"];
-            }
-        }
-        return this.config["default_annotation_color"];
+        return get_nonspatial_annotation_color(this, clf_payload, subtask);
     }
 
     // ================= Drawing Functions =================
@@ -3030,62 +3026,28 @@ export class ULabel {
         }
     }
 
-    draw_nonspatial_annotation(annotation_object, svg_obj, subtask = null) {
-        if (subtask === null) {
-            subtask = this.get_current_subtask_key();
-        }
-        const annotation_id = annotation_object["id"];
-        const element_id = this.get_nonspatial_annotation_element_id(annotation_id);
-        const is_read_only = this.subtasks[subtask].is_read_only();
-        const note_readonly_attr = is_read_only ? " readonly" : "";
-        const reclf_button = is_read_only ?
-            "" :
-            `<div class="fad_inp_container button frst">
-                        <a href="#" id="reclf__${annotation_id}" class="fad_button reclf"></a>
-                    </div><!--
-                    -->`;
-        const delete_button = is_read_only ?
-            "" :
-            `<div class="fad_inp_container button">
-                        <a href="#" id="delete__${annotation_id}" class="fad_button delete">&#215;</a>
-                    </div>`;
-        if ($(`div#${element_id}`).length === 0) {
-            $(`div#fad_st__${subtask} div.fad_annotation_rows`).append(`
-            <div id="row__${annotation_id}" class="fad_row">
-                <div class="fad_buttons">
-                    <div class="fad_inp_container text">
-                        <textarea id="note__${annotation_id}" class="nonspatial_note" placeholder="Notes..."${note_readonly_attr}>${annotation_object["text_payload"]}</textarea>
-                    </div><!--
-                    -->${reclf_button}${delete_button}
-                </div><!--
-                --><div id="icon__${annotation_id}" class="fad_type_icon invert-this-svg" style="background-color: ${this.get_non_spatial_annotation_color(annotation_object["classification_payloads"], subtask)};">
-                    ${svg_obj}
-                </div>
-            </div>
-            `);
-        } else {
-            $(`textarea#note__${annotation_id}`).val(annotation_object["text_payload"]);
-            $(`div#icon__${annotation_id}`).css("background-color", this.get_non_spatial_annotation_color(annotation_object["classification_payloads"], subtask));
-        }
-    }
-
     clear_nonspatial_annotation(annotation_id) {
-        $(`div#row__${annotation_id}`).remove();
+        clear_nonspatial_annotation(this, annotation_id);
     }
 
     draw_whole_image_annotation(annotation_object, subtask = null) {
-        this.draw_nonspatial_annotation(annotation_object, WHOLE_IMAGE_SVG, subtask);
+        draw_nonspatial_annotation(this, annotation_object, subtask);
     }
 
     draw_global_annotation(annotation_object, subtask = null) {
-        this.draw_nonspatial_annotation(annotation_object, GLOBAL_SVG, subtask);
+        draw_nonspatial_annotation(this, annotation_object, subtask);
     }
 
     draw_annotation(annotation_object, offset = null, subtask = null) {
-        // Deprecated annotations are drawn only under deprecated focus, and never as note rows
+        // Non-spatial chips are rebuilt per subtask, which applies their visibility rules
+        if (subtask !== "demo" && NONSPATIAL_MODES.includes(annotation_object["spatial_type"])) {
+            redraw_nonspatial_annotations(this, subtask ?? this.get_current_subtask_key());
+            return;
+        }
+        // Deprecated annotations are drawn only under deprecated focus
         if (
             annotation_object["deprecated"] &&
-            (subtask === "demo" || !this.subtasks[subtask]?.["focus_deprecated"] || NONSPATIAL_MODES.includes(annotation_object["spatial_type"]))
+            (subtask === "demo" || !this.subtasks[subtask]?.["focus_deprecated"])
         ) return;
         // Isolated-out annotations are hidden outright, never dimmed
         if (is_annotation_isolated_out(this, annotation_object, subtask)) return;
@@ -3101,9 +3063,6 @@ export class ULabel {
                 log_message("Attempted to draw demo annotation on non-demo canvas.", LogLevel.ERROR);
             }
             context = this.state["demo_canvas_context"];
-        } else if (NONSPATIAL_MODES.includes(annotation_object["spatial_type"])) {
-            // Draw nonspatial annotations on the front context
-            context = this.subtasks[subtask]["state"]["front_context"];
         } else {
             // Draw spatial annotations on their own canvas
             context = this.subtasks[subtask]["state"]["annotation_contexts"][annotation_object["canvas_id"]]["context"];
@@ -3135,12 +3094,6 @@ export class ULabel {
                 break;
             case "bitmask":
                 this.draw_bitmask(annotation_object, context, offset);
-                break;
-            case "whole-image":
-                this.draw_whole_image_annotation(annotation_object, subtask);
-                break;
-            case "global":
-                this.draw_global_annotation(annotation_object, subtask);
                 break;
             default:
                 log_message(
@@ -3315,12 +3268,7 @@ export class ULabel {
     redraw_all_annotations_in_subtask(subtask, offset = null, nonspatial_only = false) {
         // Clear the canvas
         this.clear_front_canvas(subtask);
-        // Handle redrawing of nonspatial annotations
-        for (const annid of this.subtasks[subtask]["annotations"]["ordering"]) {
-            if (NONSPATIAL_MODES.includes(this.subtasks[subtask]["annotations"]["access"][annid]["spatial_type"])) {
-                this.draw_annotation(this.subtasks[subtask]["annotations"]["access"][annid], offset, subtask);
-            }
-        }
+        redraw_nonspatial_annotations(this, subtask);
         // Handle redraw of each annotation context
         if (!nonspatial_only) {
             for (const canvas_id in this.subtasks[subtask]["state"]["annotation_contexts"]) {
@@ -4486,6 +4434,8 @@ export class ULabel {
         let idd_niu = $("#" + idd_niu_id);
         if (nonspatial) {
             let new_home = $(`#reclf__${active_ann}`);
+            // Fall back to the chip when it has no class button
+            if (new_home.length === 0) new_home = $(`#row__${active_ann}`);
             let fad_st = $(`#fad_st__${stkey} div.front_dialogs`);
             // Centre the pie over the reclf button (28px tall)
             const ofst = -100 + 14;

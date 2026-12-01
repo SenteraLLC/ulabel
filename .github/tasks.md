@@ -221,3 +221,18 @@ Make the counterpart removal items say what they remove: pixels vs whole annotat
 - [x] Bulk merge item reads `<n> merges` / `<n> of <m> merges` (tooltip names the left-out count).
 - [x] Bulk menu hides a label whose item does the same as an earlier one (same target subtask and selected annotations, each one's option `duplicate_of` the same).
 - [x] Docs (`api_spec.md`, `index.d.ts`, CHANGELOG), Jest; lint, build, jest, e2e.
+
+## Whole-image / global annotation polish
+
+Make non-spatial (whole-image, global) annotations usable for image classification.
+
+- [x] Phase 1: move card code to `src/nonspatial.ts`; colour by top class (by `class_id`); rebuild cards on every redraw (drop stale rows, filter by frame, hide isolated-out/deprecated, dim defocused); hide "+" when read-only.
+- [x] Phase 2: chips show class name and score; note only when editable or non-empty; hover card with top classes and `hover_card_text`; right-click opens the context menu; Change class pie anchors on the chip; fix hover crash on a non-current subtask's row.
+- [x] Phase 3: compact chip panel in a configurable corner (`nonspatial_panel_position`) with a collapse toggle; drop the 4-subtask limit and fixed offsets; stays visible with the toolbox collapsed.
+- [x] Phase 4: Annotation List uses the global icon for `global`; mode button label "Whole Image".
+- [x] Tests (Jest + e2e incl. `read-only.spec.js`), docs (`api_spec.md`, `index.d.ts`, CHANGELOG, demo list); lint, build, jest, e2e.
+- [x] Skipped for now (user decision): Copy to / Set class in / Delete from for whole-image annotations stay excluded by `is_copyable_spatial_type`.
+- [x] `nonspatial_notes` config option (default `true`): `false` hides the note field; existing notes are kept and submitted. Jest + e2e, docs.
+- [x] Fix: key events from a note textarea stop at the container so keybinds don't fire while typing; `Escape` blurs the note. e2e in `nonspatial-panel.spec.js`.
+- [x] Fix (review P2): a note blurs if its chip's subtask can't be entered (annotation in progress elsewhere), and the change handler only saves after entering the chip's subtask. e2e in `nonspatial-panel.spec.js`.
+- [x] `Show current subtask only` checkbox in the chip panel header (2+ subtasks); `nonspatial_panel_current_subtask_only` config default, user choice saved in localStorage; `set_nonspatial_panel_current_subtask_only()`. Jest + e2e, docs.

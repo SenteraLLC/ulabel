@@ -492,6 +492,10 @@ export type ULabelConstructorArgs = {
      * Must be synchronous. Errors are logged and show no extra text. Default null.
      */
     hover_card_text?: ((annotation: ULabelAnnotation, subtask_key: string) => string | string[] | null) | null;
+    /** Corner of the image holding the whole-image/global annotation chips. Default "top-right". */
+    nonspatial_panel_position?: "top-left" | "top-right" | "bottom-left" | "bottom-right";
+    nonspatial_notes?: boolean;
+    nonspatial_panel_current_subtask_only?: boolean;
     /** Fired after a subtask's active class changes, from any writer (API, toolbox click, class keybind). */
     on_active_class_change?: (subtask_key: string, class_id: number) => void;
     /** Fired after the current subtask changes, from any writer (API, tab click, switch keybind). */
@@ -789,6 +793,10 @@ export class ULabel {
     ): void;
     public redraw_multiple_spatial_annotations(annotation_ids: string[], subtask?: string, offset?: Offset): void;
     public clear_nonspatial_annotation(annotation_id: string): void;
+    /** Collapse or expand the whole-image/global annotation chip panel. Persists in local storage. */
+    public set_nonspatial_panel_collapsed(collapsed: boolean): void;
+    /** Show only the current subtask's whole-image/global chips, or every subtask's. Persists in local storage. */
+    public set_nonspatial_panel_current_subtask_only(current_only: boolean): void;
     public show_annotation_mode(
         target_jq?: JQuery<HTMLElement> | null, // TODO (joshua-dean): validate this type
     ): void;

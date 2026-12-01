@@ -107,6 +107,9 @@ class ULabel({
     merge_options_meta_key: string | null,
     confidence_card_classes: number,
     hover_card_text: ((annotation: ULabelAnnotation, subtask_key: string) => string | string[] | null) | null,
+    nonspatial_panel_position: "top-right" | "top-left" | "bottom-right" | "bottom-left",
+    nonspatial_notes: boolean,
+    nonspatial_panel_current_subtask_only: boolean,
     set_brush_overlap_none_keybind: string,
     set_brush_overlap_exclude_keybind: string,
     set_brush_overlap_overwrite_keybind: string,
@@ -377,6 +380,17 @@ The full list of `"allowed_modes"` that are currently supported is:
 - `"bitmask"`: A raster (per-pixel) segmentation mask, painted with the brush. See [Bitmask annotations](#bitmask-annotations).
 - `"delete_polygon"`: Allows drawing a polygon around an area, and all annotations within that area will be deleted
 - `"delete_bbox"`: Allows drawing a bounding box around an area, and all annotations within that area will be deleted
+
+#### Whole-image and global annotations
+
+Whole-image and global annotations are shown as chips in a small "Image labels" panel over the image (see [`nonspatial_panel_position`](#nonspatial_panel_position)), grouped by subtask. Each chip shows the annotation's top class (highest confidence), its confidence when below `1`, and its note.
+
+- Hovering a chip shows the runner-up confidences ([`confidence_card_classes`](#confidence_card_classes)) and [`hover_card_text`](#hover_card_text) lines.
+- Class focus and edit focus dim a chip, like a spatial annotation, instead of hiding it. Isolation and hidden subtasks hide it.
+- Editable subtasks get change-class and delete buttons, and `+` on the current subtask. Read-only subtasks get none, and a read-only chip with no note shows no note field. [`nonspatial_notes: false`](#nonspatial_notes) hides the note field on every chip.
+- Right-clicking a chip, or using its buttons, switches to the chip's subtask first.
+- The panel header collapses the panel; the choice is remembered in `localStorage`. See also [`set_nonspatial_panel_collapsed`](#set_nonspatial_panel_collapsedcollapsed).
+- With more than one such subtask, the header's `Show current subtask only` checkbox shows only the current subtask's chips. Its initial state is [`nonspatial_panel_current_subtask_only`](#nonspatial_panel_current_subtask_only); the user's choice is then remembered in `localStorage`. See also [`set_nonspatial_panel_current_subtask_only`](#set_nonspatial_panel_current_subtask_onlycurrent_only).
 
 #### Bitmask annotations
 
@@ -750,6 +764,15 @@ hover_card_text: (annotation, subtask_key) => {
 },
 ```
 
+### `nonspatial_panel_position`
+Corner of the image the whole-image / global chip panel sits in: `"top-right"` (default), `"top-left"`, `"bottom-right"` or `"bottom-left"`. See [Whole-image and global annotations](#whole-image-and-global-annotations).
+
+### `nonspatial_notes`
+Whether whole-image / global chips show a note field. Default is `true`. With `false`, no chip shows one; notes an annotation already has (`text_payload`) are kept unchanged and still submitted.
+
+### `nonspatial_panel_current_subtask_only`
+Initial state of the whole-image / global panel's `Show current subtask only` checkbox. Default is `false` (every subtask's chips are shown). Once the user changes the checkbox, their choice is remembered in `localStorage` and wins over this option.
+
 ### `set_brush_overlap_none_keybind`
 Keybind to set the brush overlap mode to `none`. Default is `shift+n`.
 
@@ -1057,6 +1080,14 @@ A multi envelope (`ulabel_annotation: 2`) pastes every annotation the current su
 ### `set_subtask_read_only(subtask_key, read_only)`
 
 *(subtask_key: string, read_only: boolean) => void* -- Make a subtask read-only or editable without recreating ULabel. Making the current subtask read-only first completes an active mouse drag, then discards other in-progress work as `Escape` would (a complex polygon layer being started, an unfinished annotation), turns the brush off, and closes the class pie and context menu. Non-spatial rows are re-rendered with or without their controls. Zoom, isolation, class focus, active class, and the undo history are kept; user undo/redo is blocked while any subtask the action touched is read-only (from a read-only current subtask it goes to the sole writable subtask, see [Keyboard Shortcuts](#keyboard-shortcuts)). Unknown subtask keys log a warning; setting the current value does nothing. Not recorded and does not mark the session edited; the toggle itself fires no callback, but the completed drag and discarded work are recorded and reported to [`on_annotation_change`](#on_annotation_change) exactly as the mouse-up or `Escape` would be.
+
+### `set_nonspatial_panel_collapsed(collapsed)`
+
+*(collapsed: boolean) => void* -- Collapse or expand the whole-image / global chip panel, as its header toggle does. The choice is remembered in `localStorage`.
+
+### `set_nonspatial_panel_current_subtask_only(current_only)`
+
+*(current_only: boolean) => void* -- Show only the current subtask's whole-image / global chips, or every subtask's, as the panel's `Show current subtask only` checkbox does. The choice is remembered in `localStorage` and wins over [`nonspatial_panel_current_subtask_only`](#nonspatial_panel_current_subtask_only).
 
 ### `isolate_annotation(annotation_id, subtask_key?, redraw?)`
 
