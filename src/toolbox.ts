@@ -11,6 +11,7 @@ import { ULabelSubtask } from "./subtask";
 import {
     filter_points_distance_from_line,
     findAllPolylineClassDefinitions,
+    get_annotation_class_id,
     get_point_and_line_annotations,
 } from "./annotation_operators";
 import { SliderHandler } from "./html_builder";
@@ -152,10 +153,6 @@ export class Toolbox {
             width: 100% !important;
         }
 
-        .full_ulabel_container_.toolbox-collapsed div.frame_annotation_dialog {
-            display: none !important;
-        }
-
         .toolbox-collapse-btn {
             position: absolute;
             top: 0;
@@ -275,7 +272,7 @@ export class Toolbox {
 
     public setup_toolbox_html(
         ulabel: ULabel,
-        frame_annotation_dialogs: string,
+        nonspatial_panel: string,
         images: string,
         ULABEL_VERSION: string,
     ): string {
@@ -291,7 +288,7 @@ export class Toolbox {
         // Setup base div and ULabel version header
         let toolbox_html = `
         <div class="${container_class}">
-            ${frame_annotation_dialogs}
+            ${nonspatial_panel}
             <div id="${ulabel.config["annbox_id"]}" class="annbox_cls">
                 <div id="${ulabel.config["imwrap_id"]}" class="imwrap_cls ${ulabel.config["imgsz_class"]}">
                     ${images}
@@ -369,7 +366,7 @@ export class ToolboxTab {
         let href = ` href="#"`;
         let val = subtask.inactive_opacity * 100;
         if (this.selected) {
-            if (this.subtask.read_only) {
+            if (this.subtask.is_read_only()) {
                 href = "";
             }
             sel = " sel";
@@ -1105,7 +1102,7 @@ export class ZoomPanToolboxItem extends ToolboxItem {
                     </span>
                 </div>
             </div>
-            <p class="shortcut-tip pan-shortcut-tip">scrollclick+drag or ctrl+drag</p>
+            <p class="shortcut-tip pan-shortcut-tip">scrollclick+drag</p>
             <div class="recenter-container">
                 <a href="#" id="recenter-button">Re-Center</a>
                 <a href="#" id="recenter-whole-image-button">Whole Image</a>
@@ -1258,7 +1255,8 @@ export class ClassCounterToolboxItem extends ToolboxItem {
 
     /**
      * Count a subtask's non-deprecated annotations per class, in class_defs order.
-     * An annotation counts toward its first classification payload with confidence > 0.
+     * An annotation counts toward its highest-confidence class (the class it is drawn in);
+     * one with no confidence above 0 is not counted.
      */
     private count_subtask(subtask: ULabelSubtask): { id: number; name: string; count: number }[] {
         const class_counts: Record<number, number> = {};
@@ -1268,13 +1266,10 @@ export class ClassCounterToolboxItem extends ToolboxItem {
         for (const annotation_id of subtask.annotations.ordering) {
             const annotation = subtask.annotations.access[annotation_id];
             if (annotation.deprecated) continue;
-            for (const payload of annotation.classification_payloads ?? []) {
-                if (payload.confidence > 0.0) {
-                    if (payload.class_id in class_counts) {
-                        class_counts[payload.class_id] += 1;
-                    }
-                    break;
-                }
+            if (!(annotation.classification_payloads ?? []).some((payload) => payload.confidence > 0.0)) continue;
+            const class_id = Number(get_annotation_class_id(annotation));
+            if (class_id in class_counts) {
+                class_counts[class_id] += 1;
             }
         }
         return subtask.class_defs

@@ -21,6 +21,7 @@ import {
     filter_points_distance_from_line,
     get_annotation_class_id,
     get_annotation_confidence,
+    get_class_confidences,
     get_point_and_line_annotations,
     mark_deprecated,
     update_distance_from_line_to_each_point,
@@ -29,12 +30,83 @@ import { AnnotationResizeItem, BrushToolboxItem } from "../build/toolbox";
 import { remove_ulabel_listeners } from "../build/listeners";
 import { log_message, LogLevel } from "../build/error_logging";
 import { initialize_annotation_canvases } from "../build/canvas_utils";
-import { record_action, record_finish, record_finish_edit, record_finish_move, undo, redo } from "../build/actions";
+import {
+    record_action,
+    record_finish,
+    record_finish_edit,
+    record_finish_move,
+    undo,
+    redo,
+    action_owns_annotation_id,
+    run_action_batch,
+} from "../build/actions";
 import { ULabelMask, is_raw_mask_payload } from "../build/mask_utils";
 import { get_active_class_id, get_local_storage_item, set_local_storage_item } from "../build/utilities";
 import { set_active_class, get_selected_class_id, set_focus_active_class, set_focus_edited, set_focus_deprecated, set_defocused_opacity, can_annotation_be_class } from "../build/active_class";
 import { show_context_menu, hide_context_menu, is_context_menu_open } from "../build/context_menu";
-import { isolate_annotation, is_annotation_isolated_out } from "../build/isolate";
+import { isolate_annotation, isolate_annotations, is_annotation_isolated_out, release_isolated_annotations } from "../build/isolate";
+import {
+    is_annotation_selected,
+    get_selected_annotation_ids,
+    select_annotations,
+    select_all_annotations,
+    clear_selection,
+    refresh_selection,
+    remove_selection_indicator,
+    CLICK_MOVE_TOLERANCE_PX,
+    begin_select_box,
+    continue_select_box,
+    finish_select_box,
+    cancel_select_box,
+    remove_select_box,
+} from "../build/selection";
+import {
+    can_paste_into_subtask,
+    get_copy_target_subtask_keys,
+    match_paste_class_id,
+    resolve_paste_class_id,
+    get_class_name,
+    paste_annotation,
+    paste_annotation__undo,
+    paste_annotation__redo,
+    copy_annotation_to_subtask,
+    move_annotation__undo,
+    move_annotation__redo,
+    get_annotations_center,
+    copy_annotation_to_clipboard,
+    copy_annotations_to_clipboard,
+    paste_annotation_from_clipboard,
+    copy_annotations_to_subtask,
+} from "../build/clipboard";
+import {
+    find_pasted_copy,
+    find_counterparts,
+    delete_counterparts,
+    delete_counterparts__undo,
+    delete_counterparts__redo,
+    get_counterpart_class_changes,
+    set_counterparts_class,
+    set_counterparts_class__undo,
+    set_counterparts_class__redo,
+} from "../build/counterparts";
+import {
+    get_merge_options,
+    apply_merge_options,
+    apply_merge_option__undo,
+    apply_merge_option__redo,
+} from "../build/merge";
+import {
+    get_nonspatial_annotation_color,
+    draw_nonspatial_annotation,
+    redraw_nonspatial_annotations,
+    clear_nonspatial_annotation,
+    update_nonspatial_panel,
+    set_nonspatial_panel_collapsed,
+    set_nonspatial_panel_current_subtask_only,
+    can_add_nonspatial_annotation,
+    is_nonspatial_answer_taken,
+    warn_extra_nonspatial_annotations,
+} from "../build/nonspatial";
 import { get_idd_string } from "../build/html_builder";
 import { SubmitButtons } from "../build/toolbox_items/submit_buttons";
 
@@ -49,8 +121,6 @@ import { v4 as uuidv4 } from "uuid";
 
 import {
     COLORS,
-    WHOLE_IMAGE_SVG,
-    GLOBAL_SVG,
     FRONT_Z_INDEX,
     BACK_Z_INDEX,
     OVERLAY_BELOW_ANNOTATIONS_Z_INDEX,
@@ -72,9 +142,6 @@ const BITMASK_OUTLINE_BORDER = 2;
 
 // Opacity of annotations outside a subtask's focused class. 0 skips them.
 const DEFAULT_DEFOCUSED_OPACITY = 0.4;
-
-// Image-space shift applied when an annotation is pasted back into the subtask it was copied from.
-const PASTE_OFFSET_PX = 20;
 
 export class ULabel {
     static version() {
@@ -103,8 +170,9 @@ export class ULabel {
         - edit
             - Editable left mousedown
         - pan
-            - Ctrl-left mousedown
             - Center mousedown
+        - select_box
+            - Ctrl/Cmd-left mousedown on the canvas or an edit handle (a click without movement toggles one annotation)
         - zoom
             - Right mousedown
             - Shift-left mousedown
@@ -124,7 +192,7 @@ export class ULabel {
                     return ul.is_subtask_edit_locked() ? null : "brush";
                 } else if (mouse_event.target.id === ul.get_current_subtask()["canvas_fid"]) {
                     if (mouse_event.ctrlKey || mouse_event.metaKey) {
-                        return "pan";
+                        return "select_box";
                     }
                     if (mouse_event.shiftKey && !ul.get_current_subtask()["state"]["starting_complex_polygon"]) {
                         return "zoom";
@@ -137,7 +205,8 @@ export class ULabel {
                     }
                     return "annotation";
                 } else if ($(mouse_event.target).hasClass("editable")) {
-                    return "edit";
+                    // Handles crowd dense scenes; a box started on one still selects
+                    return (mouse_event.ctrlKey || mouse_event.metaKey) ? "select_box" : "edit";
                 } else {
                     return null;
                 }
@@ -257,6 +326,8 @@ export class ULabel {
         }
         this.overlay_canvases = [];
         this.filter_distance_overlay = null;
+        remove_selection_indicator();
+        remove_select_box(this);
 
         // 8. Wipe the container DOM (canvases, id dialogs, brush circle, enders, overlays).
         //    Prefer the captured owned-container node so a same-id replacement mounted by an SPA
@@ -592,6 +663,7 @@ export class ULabel {
                 }
             }
         }
+        warn_extra_nonspatial_annotations(ul, subtask_key);
     }
 
     static initialize_subtasks(ul) {
@@ -629,6 +701,8 @@ export class ULabel {
                 idd_id_front: "id_dialog_front__" + subtask_key,
                 idd_visible: false,
                 idd_associated_annotation: null,
+                // Further annotations a pie pick also applies to (bulk change class / paste)
+                idd_batch_ids: [],
                 id_payload: id_payload,
                 delete_mode_id_payload: [{ class_id: -1, confidence: 1 }],
                 // Class ids currently rendered in this subtask's pies; shrinks to
@@ -652,7 +726,8 @@ export class ULabel {
                 fly_to_idx: null,
                 // The last non-delete class selected; what class focus follows
                 selected_class_id: ul.subtasks[subtask_key]["class_ids"][0] ?? null,
-                isolated_annid: null,
+                isolated_annids: null,
+                selected_ids: new Set(),
                 defocused_opacity: raw_subtask["defocused_opacity"] ?? DEFAULT_DEFOCUSED_OPACITY,
                 // Cache of the layer opacity slider, synced by readjust_subtask_opacities
                 layer_opacity: 1,
@@ -787,6 +862,8 @@ export class ULabel {
             // Add and handle a value for current image
             zoom_val: 1.0,
             last_move: null,
+            // Client point of a selection click; the hover outline stays off until the mouse leaves it
+            hover_suppressed_at: null,
             current_frame: 0,
 
             // Overlay snapshot + rAF flag used to keep in-progress bitmask moves cheap
@@ -798,11 +875,15 @@ export class ULabel {
             context_menu_annid: null,
             // Last copied/cut annotation envelope (see copy_annotation_to_clipboard)
             clipboard: null,
+            // Last config.hover_card_text result: { annotation, subtask_key, lines }
+            hover_card_text_cache: null,
 
             // Global annotation state (subtasks also maintain an annotation state)
             current_subtask: null, // The key of the current subtask
             // Read-only subtask an undo/redo was issued from while it runs on the writable one
             undo_redo_from_subtask: null,
+            // Set while a bulk operation records its actions (see run_action_batch)
+            action_batch_id: null,
             last_brush_stroke: null,
             anno_scaling_mode: this.config.anno_scaling_mode,
 
@@ -1168,17 +1249,16 @@ export class ULabel {
      * Programmatic mutations via public API (e.g., set_annotations) are still permitted.
      */
     is_current_subtask_read_only() {
-        return this.get_current_subtask()["read_only"] === true;
+        return this.get_current_subtask().is_read_only();
     }
 
     /**
      * Whether user input may not edit a subtask: read-only, or under deprecated
-     * focus (where only Restore applies). Public API methods are unaffected.
+     * focus (where only Restore applies). Public API methods check read-only only.
      * @param {string|null} subtask_key defaults to the current subtask
      */
     is_subtask_edit_locked(subtask_key = null) {
-        const subtask = this.subtasks[subtask_key ?? this.get_current_subtask_key()];
-        return subtask?.["read_only"] === true || subtask?.["focus_deprecated"] === true;
+        return this.subtasks[subtask_key ?? this.get_current_subtask_key()]?.is_edit_locked() === true;
     }
 
     /**
@@ -1191,6 +1271,7 @@ export class ULabel {
         }
         $("#" + this.config["container_id"] + " .deprecated-focus-banner")
             .toggleClass("ulabel-hidden", this.get_current_subtask()?.["focus_deprecated"] !== true);
+        update_nonspatial_panel(this);
     }
 
     /**
@@ -1241,7 +1322,11 @@ export class ULabel {
             // and at the end of set_subtask, covering all slider writers.
             this.subtasks[st_key]["state"]["layer_opacity"] = opacity;
             $("div#canvasses__" + st_key).css("opacity", opacity);
+            // A layer at opacity 0 is hidden, and hidden annotations can't stay selected
+            if (opacity === 0) refresh_selection(this, st_key);
         }
+        // Hidden layers hide their non-spatial chips too
+        update_nonspatial_panel(this);
     }
 
     /**
@@ -1261,6 +1346,7 @@ export class ULabel {
         subtask["state"]["layer_opacity"] = clamped;
         $("input#tb-st-range--" + subtask_key).val(Math.round(100 * clamped));
         $("div#canvasses__" + subtask_key).css("opacity", clamped);
+        if (clamped === 0) refresh_selection(this, subtask_key);
     }
 
     /**
@@ -1285,15 +1371,8 @@ export class ULabel {
         }
         subtask["read_only"] = read_only;
 
-        // Non-spatial rows bake their read-only controls in at creation
-        for (const annotation_id of subtask["annotations"]["ordering"]) {
-            const annotation = subtask["annotations"]["access"][annotation_id];
-            if (!NONSPATIAL_MODES.includes(annotation["spatial_type"])) continue;
-            if ($(`div#${this.get_nonspatial_annotation_element_id(annotation_id)}`).length === 0) continue;
-            this.clear_nonspatial_annotation(annotation_id);
-            const svg_obj = annotation["spatial_type"] === "whole-image" ? WHOLE_IMAGE_SVG : GLOBAL_SVG;
-            this.draw_nonspatial_annotation(annotation, svg_obj, subtask_key);
-        }
+        // Non-spatial chips rebuild with or without their edit controls
+        redraw_nonspatial_annotations(this, subtask_key);
     }
 
     /**
@@ -1336,11 +1415,73 @@ export class ULabel {
     }
 
     /**
+     * Isolate several annotations in a subtask (hide all others), or pass `null`
+     * (or `[]`) to show all again. View-only: not recorded, does not mark edited.
+     *
+     * @param {string[]|null} annotation_ids
      * @param {string|null} subtask_key defaults to the current subtask
-     * @returns {string|null} the isolated annotation id, if any
+     * @param {boolean} redraw
+     * @returns {boolean} whether the request was accepted
      */
-    get_isolated_annotation_id(subtask_key = null) {
-        return this.subtasks[subtask_key ?? this.get_current_subtask_key()]?.["state"]["isolated_annid"] ?? null;
+    isolate_annotations(annotation_ids, subtask_key = null, redraw = true) {
+        return isolate_annotations(this, annotation_ids, subtask_key, redraw);
+    }
+
+    /**
+     * @param {string|null} subtask_key defaults to the current subtask
+     * @returns {string[]} the isolated annotation ids (empty when nothing is isolated)
+     */
+    get_isolated_annotation_ids(subtask_key = null) {
+        return [...(this.subtasks[subtask_key ?? this.get_current_subtask_key()]?.["state"]["isolated_annids"] ?? [])];
+    }
+
+    /**
+     * Change a subtask's selection (the target of bulk actions). Ids that
+     * can't be selected (deprecated, dimmed, non-spatial, unknown) are ignored.
+     * View-only: not recorded, does not mark the session edited.
+     *
+     * @param {string[]} annotation_ids
+     * @param {"replace"|"add"|"remove"|"toggle"} how
+     * @param {string|null} subtask_key defaults to the current subtask
+     * @returns {string[]} the selected ids afterwards
+     */
+    select_annotations(annotation_ids, how = "replace", subtask_key = null) {
+        return select_annotations(this, annotation_ids, how, subtask_key);
+    }
+
+    /**
+     * Select every selectable annotation in a subtask.
+     *
+     * @param {string|null} subtask_key defaults to the current subtask
+     * @returns {string[]} the selected ids
+     */
+    select_all_annotations(subtask_key = null) {
+        return select_all_annotations(this, subtask_key);
+    }
+
+    /**
+     * @param {string|null} subtask_key defaults to the current subtask
+     */
+    clear_selection(subtask_key = null) {
+        clear_selection(this, subtask_key);
+    }
+
+    /**
+     * @param {string|null} subtask_key defaults to the current subtask
+     * @returns {string[]} the selected ids, in annotation order
+     */
+    get_selected_annotation_ids(subtask_key = null) {
+        return get_selected_annotation_ids(this, subtask_key);
+    }
+
+    /**
+     * Drop selected ids that are no longer selectable and update the
+     * selection indicator.
+     *
+     * @param {string|null} subtask_key defaults to every subtask
+     */
+    refresh_selection(subtask_key = null) {
+        refresh_selection(this, subtask_key);
     }
 
     /**
@@ -1436,6 +1577,9 @@ export class ULabel {
         this.hide_context_menu();
         // Isolation is a per-subtask view; leaving the subtask ends it
         this.isolate_annotation(null, old_st);
+        // So do the selection and any selection box in progress
+        this.cancel_select_box();
+        this.clear_selection(old_st);
 
         // Clear stale hover on the outgoing subtask so its white outline doesn't linger
         // (its canvases stay visible at reduced opacity in the background).
@@ -1688,14 +1832,25 @@ export class ULabel {
         }
         let new_name = el.attr("amdname");
         $("#" + this.config["toolbox_id"] + " .current_mode").html(new_name);
-        const current_stk = this.get_current_subtask_key();
-        const current_st = this.get_current_subtask();
-        $(`div.frame_annotation_dialog:not(.fad_st__${current_stk})`).removeClass("active");
-        if (["whole-image", "global"].includes(current_st["state"]["annotation_mode"])) {
-            $(`div.frame_annotation_dialog.fad_st__${current_stk}`).addClass("active");
-        } else {
-            $("div.frame_annotation_dialog").removeClass("active");
-        }
+        update_nonspatial_panel(this);
+    }
+
+    /**
+     * Collapse or expand the whole-image/global annotation chip panel.
+     * The choice persists in local storage.
+     * @param {boolean} collapsed
+     */
+    set_nonspatial_panel_collapsed(collapsed) {
+        set_nonspatial_panel_collapsed(this, collapsed === true);
+    }
+
+    /**
+     * Show only the current subtask's whole-image/global annotations in the chip
+     * panel, or every subtask's. The choice persists in local storage.
+     * @param {boolean} current_only
+     */
+    set_nonspatial_panel_current_subtask_only(current_only) {
+        set_nonspatial_panel_current_subtask_only(this, current_only === true);
     }
 
     toggle_delete_class_id_in_toolbox() {
@@ -2264,6 +2419,12 @@ export class ULabel {
      */
     _apply_class_color(class_id, color) {
         this.color_info[class_id] = color;
+        // Keep the class definitions in step, for anything reading them
+        for (const subtask of Object.values(this.subtasks)) {
+            for (const class_def of subtask["class_defs"] ?? []) {
+                if (String(class_def["id"]) === String(class_id)) class_def["color"] = color;
+            }
+        }
 
         // Toolbox swatch for this class
         const button_color_square = document.querySelector(`#${this.config["toolbox_id"]}_sel_${class_id} > div`);
@@ -2300,25 +2461,7 @@ export class ULabel {
     }
 
     get_non_spatial_annotation_color(clf_payload, subtask = null) {
-        if (this.config["allow_soft_id"]) {
-            // not currently supported;
-            return this.config["default_annotation_color"];
-        }
-        let crst = this.get_current_subtask_key();
-        if (subtask != null) {
-            crst = subtask;
-        }
-        let col_payload = JSON.parse(JSON.stringify(this.subtasks[crst]["state"]["id_payload"])); // BOOG
-        if (clf_payload != null) {
-            col_payload = clf_payload;
-        }
-
-        for (let i = 0; i < col_payload.length; i++) {
-            if (col_payload[i]["confidence"] > 0) {
-                return this.subtasks[crst]["class_defs"][i]["color"];
-            }
-        }
-        return this.config["default_annotation_color"];
+        return get_nonspatial_annotation_color(this, clf_payload, subtask);
     }
 
     // ================= Drawing Functions =================
@@ -2507,7 +2650,7 @@ export class ULabel {
         }
 
         // Draw hover outline behind the annotation strokes
-        if (this.is_annotation_hovered(annotation_object)) {
+        if (this.is_annotation_highlighted(annotation_object)) {
             ctx.globalCompositeOperation = "destination-over";
             ctx.strokeStyle = "white";
             ctx.lineWidth = (line_size + 4) * px_per_px;
@@ -2714,7 +2857,7 @@ export class ULabel {
         );
         ctx.globalAlpha = 1.0;
 
-        if (this.is_annotation_hovered(annotation_object)) {
+        if (this.is_annotation_highlighted(annotation_object)) {
             const outline = this.get_bitmask_outline(render);
             const blit_x = (render.tlx + diffX - BITMASK_OUTLINE_BORDER) * px_per_px;
             const blit_y = (render.tly + diffY - BITMASK_OUTLINE_BORDER) * px_per_px;
@@ -2875,7 +3018,7 @@ export class ULabel {
         ctx.stroke();
         ctx.lineCap = "round";
 
-        if (this.is_annotation_hovered(annotation_object)) {
+        if (this.is_annotation_highlighted(annotation_object)) {
             ctx.globalCompositeOperation = "destination-over";
             ctx.strokeStyle = "white";
             ctx.lineWidth = (line_size + 4) * px_per_px;
@@ -2893,62 +3036,28 @@ export class ULabel {
         }
     }
 
-    draw_nonspatial_annotation(annotation_object, svg_obj, subtask = null) {
-        if (subtask === null) {
-            subtask = this.get_current_subtask_key();
-        }
-        const annotation_id = annotation_object["id"];
-        const element_id = this.get_nonspatial_annotation_element_id(annotation_id);
-        const is_read_only = this.subtasks[subtask]["read_only"] === true;
-        const note_readonly_attr = is_read_only ? " readonly" : "";
-        const reclf_button = is_read_only ?
-            "" :
-            `<div class="fad_inp_container button frst">
-                        <a href="#" id="reclf__${annotation_id}" class="fad_button reclf"></a>
-                    </div><!--
-                    -->`;
-        const delete_button = is_read_only ?
-            "" :
-            `<div class="fad_inp_container button">
-                        <a href="#" id="delete__${annotation_id}" class="fad_button delete">&#215;</a>
-                    </div>`;
-        if ($(`div#${element_id}`).length === 0) {
-            $(`div#fad_st__${subtask} div.fad_annotation_rows`).append(`
-            <div id="row__${annotation_id}" class="fad_row">
-                <div class="fad_buttons">
-                    <div class="fad_inp_container text">
-                        <textarea id="note__${annotation_id}" class="nonspatial_note" placeholder="Notes..."${note_readonly_attr}>${annotation_object["text_payload"]}</textarea>
-                    </div><!--
-                    -->${reclf_button}${delete_button}
-                </div><!--
-                --><div id="icon__${annotation_id}" class="fad_type_icon invert-this-svg" style="background-color: ${this.get_non_spatial_annotation_color(annotation_object["classification_payloads"], subtask)};">
-                    ${svg_obj}
-                </div>
-            </div>
-            `);
-        } else {
-            $(`textarea#note__${annotation_id}`).val(annotation_object["text_payload"]);
-            $(`div#icon__${annotation_id}`).css("background-color", this.get_non_spatial_annotation_color(annotation_object["classification_payloads"], subtask));
-        }
-    }
-
     clear_nonspatial_annotation(annotation_id) {
-        $(`div#row__${annotation_id}`).remove();
+        clear_nonspatial_annotation(this, annotation_id);
     }
 
     draw_whole_image_annotation(annotation_object, subtask = null) {
-        this.draw_nonspatial_annotation(annotation_object, WHOLE_IMAGE_SVG, subtask);
+        draw_nonspatial_annotation(this, annotation_object, subtask);
     }
 
     draw_global_annotation(annotation_object, subtask = null) {
-        this.draw_nonspatial_annotation(annotation_object, GLOBAL_SVG, subtask);
+        draw_nonspatial_annotation(this, annotation_object, subtask);
     }
 
     draw_annotation(annotation_object, offset = null, subtask = null) {
-        // Deprecated annotations are drawn only under deprecated focus, and never as note rows
+        // Non-spatial chips are rebuilt per subtask, which applies their visibility rules
+        if (subtask !== "demo" && NONSPATIAL_MODES.includes(annotation_object["spatial_type"])) {
+            redraw_nonspatial_annotations(this, subtask ?? this.get_current_subtask_key());
+            return;
+        }
+        // Deprecated annotations are drawn only under deprecated focus
         if (
             annotation_object["deprecated"] &&
-            (subtask === "demo" || !this.subtasks[subtask]?.["focus_deprecated"] || NONSPATIAL_MODES.includes(annotation_object["spatial_type"]))
+            (subtask === "demo" || !this.subtasks[subtask]?.["focus_deprecated"])
         ) return;
         // Isolated-out annotations are hidden outright, never dimmed
         if (is_annotation_isolated_out(this, annotation_object, subtask)) return;
@@ -2964,9 +3073,6 @@ export class ULabel {
                 log_message("Attempted to draw demo annotation on non-demo canvas.", LogLevel.ERROR);
             }
             context = this.state["demo_canvas_context"];
-        } else if (NONSPATIAL_MODES.includes(annotation_object["spatial_type"])) {
-            // Draw nonspatial annotations on the front context
-            context = this.subtasks[subtask]["state"]["front_context"];
         } else {
             // Draw spatial annotations on their own canvas
             context = this.subtasks[subtask]["state"]["annotation_contexts"][annotation_object["canvas_id"]]["context"];
@@ -2998,12 +3104,6 @@ export class ULabel {
                 break;
             case "bitmask":
                 this.draw_bitmask(annotation_object, context, offset);
-                break;
-            case "whole-image":
-                this.draw_whole_image_annotation(annotation_object, subtask);
-                break;
-            case "global":
-                this.draw_global_annotation(annotation_object, subtask);
                 break;
             default:
                 log_message(
@@ -3178,12 +3278,7 @@ export class ULabel {
     redraw_all_annotations_in_subtask(subtask, offset = null, nonspatial_only = false) {
         // Clear the canvas
         this.clear_front_canvas(subtask);
-        // Handle redrawing of nonspatial annotations
-        for (const annid of this.subtasks[subtask]["annotations"]["ordering"]) {
-            if (NONSPATIAL_MODES.includes(this.subtasks[subtask]["annotations"]["access"][annid]["spatial_type"])) {
-                this.draw_annotation(this.subtasks[subtask]["annotations"]["access"][annid], offset, subtask);
-            }
-        }
+        redraw_nonspatial_annotations(this, subtask);
         // Handle redraw of each annotation context
         if (!nonspatial_only) {
             for (const canvas_id in this.subtasks[subtask]["state"]["annotation_contexts"]) {
@@ -3212,6 +3307,8 @@ export class ULabel {
         } else {
             this.redraw_all_annotations_in_subtask(subtask, offset, nonspatial_only);
         }
+        // Focus, isolation and filter changes all end in a full redraw
+        if (offset === null) refresh_selection(this, subtask);
     }
 
     /**
@@ -4069,9 +4166,7 @@ export class ULabel {
         const current_subtask = this.get_current_subtask();
         // Undoing a creation bypasses delete_annotation; the isolation must
         // not outlive its target
-        if (current_subtask["state"]["isolated_annid"] === annotation_id) {
-            this.isolate_annotation(null);
-        }
+        this.release_isolated_annotation(annotation_id);
         if (annotation_id in current_subtask["annotations"]["access"]) {
             // Remove the annotation from access
             delete current_subtask["annotations"]["access"][annotation_id];
@@ -4080,25 +4175,33 @@ export class ULabel {
         }
     }
 
-    // Clear a subtask's isolation when its target has just been deprecated
+    // Drop an annotation from a subtask's isolation when it has just been deprecated
     // by a path that bypasses delete_annotation (bitmask strokes, undo/redo)
     release_isolation_if_deprecated(annotation_id, subtask_key = null) {
         subtask_key = subtask_key ?? this.get_current_subtask_key();
         const subtask = this.subtasks[subtask_key];
-        if (subtask["state"]["isolated_annid"] !== annotation_id) return;
+        if (!subtask["state"]["isolated_annids"]?.includes(annotation_id)) return;
         const annotation = subtask["annotations"]["access"][annotation_id];
         if (annotation === undefined || (annotation["deprecated"] && !subtask["focus_deprecated"])) {
-            this.isolate_annotation(null, subtask_key);
+            this.release_isolated_annotation(annotation_id, subtask_key);
         }
+    }
+
+    // Drop an annotation from a subtask's isolation; the last one leaving shows all again
+    release_isolated_annotation(annotation_id, subtask_key = null, redraw = true) {
+        release_isolated_annotations(this, annotation_id, subtask_key, redraw);
     }
 
     // Remove all recorded events associated with a specific annotation id
     // Forget every recorded action about an annotation that no longer exists in
     // a subtask (default: the current one). Delete-polygon actions survive since
     // they cover many annotations; their payloads skip missing ids on undo.
+    // Counterpart actions survive since their id names another subtask's annotation.
     remove_recorded_events_for_annotation(annotation_id, subtask_key = null) {
         const actions = this.subtasks[subtask_key ?? this.get_current_subtask_key()]["actions"];
-        const keep = (action) => action.annotation_id !== annotation_id || action.act_type === "delete_annotations_in_polygon";
+        const keep = (action) => action.annotation_id !== annotation_id ||
+            action.act_type === "delete_annotations_in_polygon" ||
+            !action_owns_annotation_id(action);
         actions["stream"] = actions["stream"].filter(keep);
         actions["undone_stack"] = actions["undone_stack"].filter(keep);
     }
@@ -4155,8 +4258,13 @@ export class ULabel {
         return this.subtasks[subtask_key]["state"]["hovered_annid"] === annotation_object["id"];
     }
 
+    // Hovered and selected annotations share the white outline
+    is_annotation_highlighted(annotation_object) {
+        return this.is_annotation_hovered(annotation_object) || is_annotation_selected(this, annotation_object);
+    }
+
     draw_hover_outline(annotation_object, ctx, border_width) {
-        if (!this.is_annotation_hovered(annotation_object)) return;
+        if (!this.is_annotation_highlighted(annotation_object)) return;
         const px_per_px = this.config["px_per_px"];
         ctx.globalCompositeOperation = "destination-over";
         ctx.strokeStyle = "white";
@@ -4194,6 +4302,10 @@ export class ULabel {
     show_global_edit_suggestion(annid, offset = null, nonspatial_id = null) {
         // Nonspatial annotations have no outline or confidence card on the canvas
         if (nonspatial_id !== null) return;
+        if (this.state["hover_suppressed_at"] != null) {
+            this.hide_global_edit_suggestion();
+            return;
+        }
 
         const subtask_key = this.get_current_subtask_key();
         const current_subtask = this.subtasks[subtask_key];
@@ -4234,13 +4346,17 @@ export class ULabel {
         // integer rounding back into the next mousemove and makes the card jitter.
         const box_clearance = ((cbox["bry"] - cbox["tly"]) / 2 * this.state["zoom_val"] + gap) / scale;
         const anchor_visible = ((cbox["tly"] + cbox["bry"]) / 2 * this.state["zoom_val"]) - scroll_top;
-        const card_top_visible = anchor_visible - (box_clearance + card_height) * scale;
-        const flip_below = card_top_visible < 0;
-        conf_jq.css(
-            flip_below ?
-                    { top: `${box_clearance}px`, bottom: "auto" } :
-                    { top: "auto", bottom: `${box_clearance}px` },
-        );
+        const card_extent = (box_clearance + card_height) * scale;
+        const visible_height = annbox_jq[0]?.clientHeight ?? Infinity;
+        if (anchor_visible - card_extent >= 0) {
+            conf_jq.css({ top: "auto", bottom: `${box_clearance}px` });
+        } else if (anchor_visible + card_extent <= visible_height) {
+            conf_jq.css({ top: `${box_clearance}px`, bottom: "auto" });
+        } else {
+            // Box is taller than the view (e.g. a whole-image annotation): pin the card
+            // inside the box at the top of the visible area. It takes no pointer events.
+            conf_jq.css({ top: `${(gap - anchor_visible) / scale}px`, bottom: "auto" });
+        }
         this.reposition_dialogs();
         if (annbox_jq.length && conf_jq.length) {
             const annbox_el = annbox_jq[0];
@@ -4261,6 +4377,7 @@ export class ULabel {
     hide_global_edit_suggestion() {
         $(".global_edit_suggestion").css("display", "none");
         this.set_hovered_annotation(null);
+        this.clear_hover_card_text_cache();
     }
 
     /**
@@ -4277,8 +4394,9 @@ export class ULabel {
         return class_ids.filter((class_id) => can_annotation_be_class(this, annotation, class_id, subtask_key));
     }
 
-    // ID dialog: color wheel to change the ID of an annotation
-    show_id_dialog(gbx, gby, active_ann, nonspatial = false) {
+    // ID dialog: color wheel to change the ID of an annotation. A pick also
+    // applies to each of `batch_ids` that can take the class, as one undo step.
+    show_id_dialog(gbx, gby, active_ann, nonspatial = false, batch_ids = []) {
         let stkey = this.get_current_subtask_key();
 
         // Only offer classes that can take this annotation's spatial type. With
@@ -4303,6 +4421,7 @@ export class ULabel {
         // am_dialog_associated_ann = active_ann;
         this.get_current_subtask()["state"]["idd_visible"] = true;
         this.get_current_subtask()["state"]["idd_associated_annotation"] = active_ann;
+        this.get_current_subtask()["state"]["idd_batch_ids"] = batch_ids.filter((id) => id !== active_ann);
         this.get_current_subtask()["state"]["idd_which"] = "back";
 
         let idd_id = this.get_current_subtask()["state"]["idd_id"];
@@ -4325,6 +4444,8 @@ export class ULabel {
         let idd_niu = $("#" + idd_niu_id);
         if (nonspatial) {
             let new_home = $(`#reclf__${active_ann}`);
+            // Fall back to the chip when it has no class button
+            if (new_home.length === 0) new_home = $(`#row__${active_ann}`);
             let fad_st = $(`#fad_st__${stkey} div.front_dialogs`);
             // Centre the pie over the reclf button (28px tall)
             const ofst = -100 + 14;
@@ -4348,6 +4469,7 @@ export class ULabel {
         // Configure the dialog to show the current information for this ann
         this.set_id_dialog_payload_to_init(active_ann);
         this.update_id_dialog_display(nonspatial);
+        this.set_id_dialog_class_name("", nonspatial);
 
         // Show the dialog
         idd.css("display", "block");
@@ -4364,6 +4486,7 @@ export class ULabel {
         let idd_id_front = current_subtask["state"]["idd_id_front"];
         current_subtask["state"]["idd_visible"] = false;
         current_subtask["state"]["idd_associated_annotation"] = null;
+        current_subtask["state"]["idd_batch_ids"] = [];
         $("#" + idd_id).css("display", "none");
         $("#" + idd_id_front).css("display", "none");
 
@@ -4383,11 +4506,23 @@ export class ULabel {
     // ================= Annotation Utilities =================
 
     /**
+     * Run `fn` as one bulk operation whose actions undo/redo as one step.
+     *
+     * @template T
+     * @param {() => T} fn
+     * @returns {T}
+     */
+    run_action_batch(fn) {
+        return run_action_batch(this, fn);
+    }
+
+    /**
      * Undo the last action. From a read-only subtask, undoes on the sole writable subtask
      * if that action was triggered from the read-only subtask.
      */
     undo() {
         this.run_on_edit_subtask("stream", () => undo(this));
+        refresh_selection(this);
     }
 
     /**
@@ -4396,6 +4531,7 @@ export class ULabel {
      */
     redo() {
         this.run_on_edit_subtask("undone_stack", () => redo(this));
+        refresh_selection(this);
     }
 
     /**
@@ -4407,7 +4543,7 @@ export class ULabel {
      * @param {() => void} fn the undo/redo
      */
     run_on_edit_subtask(stack, fn) {
-        const writable = Object.keys(this.subtasks).filter((key) => this.subtasks[key].read_only !== true);
+        const writable = Object.keys(this.subtasks).filter((key) => !this.subtasks[key].is_read_only());
         if (!this.is_current_subtask_read_only() || writable.length !== 1) return fn();
         const current_key = this.get_current_subtask_key();
         const edit_key = writable[0];
@@ -4545,511 +4681,121 @@ export class ULabel {
         );
     }
 
-    /**
-     * Whether an annotation can be pasted into a subtask: it is spatial, the
-     * subtask is not read-only, and at least one of its classes allows the
-     * annotation's spatial type.
-     *
-     * @param {object} annotation
-     * @param {string} subtask_key
-     * @returns {boolean}
-     */
+    // Clipboard, paste and copy-to-subtask live in clipboard.ts; counterparts in counterparts.ts
     can_paste_into_subtask(annotation, subtask_key) {
-        const subtask = this.subtasks[subtask_key];
-        if (subtask === undefined || subtask["read_only"] === true) return false;
-        if (annotation == null) return false;
-        const spatial_type = annotation["spatial_type"];
-        if (NONSPATIAL_MODES.includes(spatial_type) || DELETE_MODES.includes(spatial_type)) return false;
-        return this._get_compatible_class_ids(annotation, subtask_key).length > 0;
+        return can_paste_into_subtask(this, annotation, subtask_key);
     }
 
-    /**
-     * Keys of the other subtasks an annotation can be copied into.
-     *
-     * @param {object} annotation
-     * @param {string|null} source_key subtask the annotation lives in; defaults to the current subtask
-     * @returns {string[]}
-     */
     get_copy_target_subtask_keys(annotation, source_key = null) {
-        source_key ??= this.get_current_subtask_key();
-        return Object.keys(this.subtasks).filter(
-            (key) => key !== source_key && this.can_paste_into_subtask(annotation, key),
-        );
+        return get_copy_target_subtask_keys(this, annotation, source_key);
     }
 
-    /**
-     * Compatible class in the target that matches the source class by id, or
-     * failing that by name. Null when the source class has no counterpart.
-     *
-     * @param {object} annotation
-     * @param {string} target_key
-     * @param {string|null} source_class_name name of the source class, if known
-     * @returns {number|null}
-     */
-    match_paste_class_id(annotation, target_key, source_class_name = null) {
-        const compatible = this._get_compatible_class_ids(annotation, target_key);
-        const source_class_id = Number(get_annotation_class_id(annotation));
-        if (compatible.includes(source_class_id)) return source_class_id;
-        if (source_class_name == null) return null;
-        const by_name = this.subtasks[target_key]["class_defs"].find(
-            (def) => def["name"] === source_class_name && compatible.includes(def["id"]),
-        );
-        return by_name == null ? null : by_name["id"];
+    match_paste_class_id(annotation, target_key, source_class_name = null, use_meta_override = true) {
+        return match_paste_class_id(this, annotation, target_key, source_class_name, use_meta_override);
     }
 
-    /**
-     * Class for a pasted annotation: the source class when the target has it
-     * (by id, else by name), else the target's active class, else the first
-     * compatible class.
-     *
-     * @param {object} annotation
-     * @param {string} target_key
-     * @param {string|null} source_class_name name of the source class, if known
-     * @returns {number|null} null when no class in the target fits
-     */
-    resolve_paste_class_id(annotation, target_key, source_class_name = null) {
-        const compatible = this._get_compatible_class_ids(annotation, target_key);
-        if (compatible.length === 0) return null;
-        const matched = this.match_paste_class_id(annotation, target_key, source_class_name);
-        if (matched !== null) return matched;
-        const active_class_id = get_active_class_id(this, target_key);
-        if (active_class_id !== undefined && compatible.includes(active_class_id)) return active_class_id;
-        return compatible[0];
+    resolve_paste_class_id(annotation, target_key, source_class_name = null, use_meta_override = true) {
+        return resolve_paste_class_id(this, annotation, target_key, source_class_name, use_meta_override);
     }
 
-    /**
-     * Name of a class in a subtask, or null when the subtask has no such class.
-     *
-     * @param {number} class_id
-     * @param {string} subtask_key
-     * @returns {string|null}
-     */
     get_class_name(class_id, subtask_key) {
-        const class_def = this.subtasks[subtask_key]?.["class_defs"].find((def) => def["id"] === class_id);
-        return class_def?.["name"] ?? null;
+        return get_class_name(this, class_id, subtask_key);
     }
 
-    /**
-     * Insert a copy of an annotation into a subtask. The copy gets a fresh id,
-     * fresh stamps, no deprecation and a class payload for `class_id`; every
-     * other field carries over, except the `config.annotation_link_meta_key`
-     * entry of `annotation_meta`. Records a `paste_annotation` action on the
-     * target subtask's stream.
-     *
-     * @param {object} annotation source annotation (from any subtask or a clipboard payload)
-     * @param {string} target_key subtask to paste into
-     * @param {number|null} class_id class for the copy; null resolves via `resolve_paste_class_id`
-     * @param {[number, number]} offset image-space shift applied to the copy
-     * @param {boolean} record record a `paste_annotation` action on the target stream
-     * @param {string|null} source_key when given, stamped as `annotation_meta.copied_from`
-     * @returns {string|null} id of the new annotation, or null when nothing was pasted
-     */
     paste_annotation(annotation, target_key, class_id = null, offset = [0, 0], record = true, source_key = null) {
-        if (!this.can_paste_into_subtask(annotation, target_key)) {
-            log_message(`Cannot paste a ${annotation?.["spatial_type"]} annotation into subtask ${target_key}`, LogLevel.WARNING, true);
-            return null;
-        }
-        class_id ??= this.resolve_paste_class_id(annotation, target_key);
-        if (!this._get_compatible_class_ids(annotation, target_key).includes(class_id)) {
-            log_message(`Class ${class_id} in subtask ${target_key} cannot take a ${annotation["spatial_type"]} annotation`, LogLevel.WARNING, true);
-            return null;
-        }
-
-        const copy = JSON.parse(JSON.stringify(annotation));
-        // Bitmask payloads may be raw arrays or stale; re-encode from the decoded mask
-        if (copy["spatial_type"] === "bitmask") {
-            copy["spatial_payload"] = this.get_bitmask(annotation).to_rle();
-        }
-        const now = ULabel.get_time();
-        delete copy["edit_type"];
-        copy["id"] = this.make_new_annotation_id();
-        copy["created_by"] = this.config.username;
-        copy["created_at"] = now;
-        copy["last_edited_by"] = this.config.username;
-        copy["last_edited_at"] = now;
-        copy["deprecated"] = false;
-        copy["deprecated_by"] = { human: false };
-        const link_key = this.config["annotation_link_meta_key"];
-        if (link_key != null && typeof copy["annotation_meta"] === "object" && copy["annotation_meta"] !== null) {
-            delete copy["annotation_meta"][link_key];
-        }
-        if (source_key !== null) {
-            // Per-subtask annotation_meta may be a string; only an object can carry the stamp
-            const meta = typeof copy["annotation_meta"] === "object" && copy["annotation_meta"] !== null ? copy["annotation_meta"] : {};
-            copy["annotation_meta"] = { ...meta, copied_from: { subtask_key: source_key, annotation_id: annotation["id"] } };
-        }
-        copy["classification_payloads"] = this.subtasks[target_key]["class_ids"].map((cid) => ({
-            class_id: cid,
-            confidence: cid === class_id ? 1.0 : 0.0,
-        }));
-
-        let new_annotation = ULabelAnnotation.from_json(copy);
-        if (new_annotation === null) {
-            log_message("Cannot paste an annotation with an incompatible spatial payload", LogLevel.WARNING, true);
-            return null;
-        }
-        const [dx, dy] = offset;
-        if (dx !== 0 || dy !== 0) {
-            const spatial_type = new_annotation["spatial_type"];
-            if (spatial_type === "bitmask") {
-                this.translate_bitmask(new_annotation, dx, dy);
-            } else {
-                // The JSON round trip broke any shared closing-point reference, so every point shifts once
-                let layers = [new_annotation["spatial_payload"]];
-                if (spatial_type === "polygon") {
-                    layers = new_annotation["spatial_payload"];
-                }
-                for (const layer of layers) {
-                    for (const point of layer) {
-                        point[0] += dx;
-                        point[1] += dy;
-                    }
-                }
-            }
-        }
-        if (!this.config.allow_annotations_outside_image) {
-            new_annotation = new_annotation.clamp_annotation_to_image_bounds(this.config["image_width"], this.config["image_height"]);
-        }
-        this._insert_pasted_annotation(new_annotation, target_key, false, record);
-        return new_annotation["id"];
+        return paste_annotation(this, annotation, target_key, class_id, offset, record, source_key);
     }
 
-    /**
-     * Add an already-prepared pasted annotation to a subtask. Shared by
-     * `paste_annotation`, its redo, and `move_annotation`'s redo.
-     *
-     * @param {object} annotation_json annotation with its final id, class and geometry
-     * @param {string} target_key
-     * @param {boolean} is_redo
-     * @param {boolean} record record a `paste_annotation` action on the target stream
-     */
-    _insert_pasted_annotation(annotation_json, target_key, is_redo, record = true) {
-        const target = this.subtasks[target_key];
-        // A new annotation would be hidden by an active isolation
-        this.isolate_annotation(null, target_key);
-        const annotation = ULabelAnnotation.from_json(annotation_json);
-        const annotation_id = annotation["id"];
-        annotation["canvas_id"] = this.get_init_canvas_context_id(annotation_id, target_key);
-        target["annotations"]["access"][annotation_id] = annotation;
-        target["annotations"]["ordering"].push(annotation_id);
-        this.rebuild_containing_box(annotation_id, false, target_key);
-
-        if (record) {
-            let frame = this.state["current_frame"];
-            if (MODES_3D.includes(annotation["spatial_type"])) {
-                frame = null;
-            }
-            record_action(this, {
-                act_type: "paste_annotation",
-                annotation_id: annotation_id,
-                frame: frame,
-                undo_payload: {},
-                redo_payload: { annotation: annotation },
-            }, is_redo, true, target_key);
-        }
-
-        // No action listener: the target may not be the current subtask
-        this.redraw_annotation(annotation_id, target_key);
-        this.toolbox.redraw_update_items(this);
-    }
-
-    /**
-     * Drop a pasted annotation from a subtask entirely (it never existed
-     * before the paste, so there is nothing to deprecate).
-     *
-     * @param {string} annotation_id
-     * @param {string} subtask_key
-     */
-    _remove_pasted_annotation(annotation_id, subtask_key) {
-        const subtask = this.subtasks[subtask_key];
-        if (!(annotation_id in subtask["annotations"]["access"])) return;
-        if (subtask["state"]["isolated_annid"] === annotation_id) {
-            this.isolate_annotation(null, subtask_key);
-        }
-        this.destroy_annotation_context(annotation_id, subtask_key);
-        delete subtask["annotations"]["access"][annotation_id];
-        subtask["annotations"]["ordering"] = subtask["annotations"]["ordering"].filter((value) => value !== annotation_id);
-    }
-
-    /**
-     * Drop a moved copy from its subtask along with everything that subtask
-     * recorded about it. A copy that was itself moved on is followed first
-     * so no orphaned duplicate outlives the move being undone.
-     *
-     * @param {string} copy_id
-     * @param {string} subtask_key
-     */
-    _discard_moved_copy(copy_id, subtask_key) {
-        for (const action of this.subtasks[subtask_key]["actions"]["stream"]) {
-            if (action.act_type === "move_annotation" && action.annotation_id === copy_id) {
-                const payload = JSON.parse(action.undo_payload);
-                this._discard_moved_copy(payload.copy_id, payload.target_subtask_key);
-            }
-        }
-        this._remove_pasted_annotation(copy_id, subtask_key);
-        this.remove_recorded_events_for_annotation(copy_id, subtask_key);
-    }
-
-    /**
-     * Undo a paste: remove the copy from the current subtask.
-     *
-     * @param {string} annotation_id
-     */
     paste_annotation__undo(annotation_id) {
-        this._remove_pasted_annotation(annotation_id, this.get_current_subtask_key());
+        return paste_annotation__undo(this, annotation_id);
     }
 
-    /**
-     * Redo a paste: re-add the stored copy to the current subtask.
-     *
-     * @param {string} annotation_id
-     * @param {object} redo_payload `{ annotation }` as recorded by the paste
-     */
     paste_annotation__redo(annotation_id, redo_payload) {
-        this._insert_pasted_annotation(redo_payload.annotation, this.get_current_subtask_key(), true);
+        return paste_annotation__redo(this, annotation_id, redo_payload);
     }
 
-    /**
-     * Copy an annotation from one subtask into another at the same image
-     * coordinates. Cut turns the copy into a move: the source, which must live
-     * in the current, writable subtask, is deleted and the whole move is one
-     * undoable `move_annotation` action on the source's stream (nothing is
-     * recorded on the target). When `choose_class` is set, no class was given
-     * and the source class has no counterpart in the target (by id or name)
-     * that could be chosen from several, the target becomes the current
-     * subtask and the class pie opens on the copy (unless
-     * `config.paste_class_choice` is off). `config.paste_switch_to_target`
-     * makes the target current after any successful copy.
-     *
-     * @param {string} annotation_id
-     * @param {string} source_key subtask the annotation lives in
-     * @param {string} target_key subtask to copy into
-     * @param {number|null} class_id class for the copy; null resolves via `resolve_paste_class_id`
-     * @param {boolean} cut delete the source afterwards
-     * @param {boolean} choose_class open the class pie when the class is ambiguous
-     * @param {[number, number]} offset image-space shift applied to the copy
-     * @returns {string|null} id of the copy
-     */
     copy_annotation_to_subtask(annotation_id, source_key, target_key, class_id = null, cut = false, choose_class = false, offset = [0, 0]) {
-        const annotation = this.subtasks[source_key]?.["annotations"]["access"][annotation_id];
-        if (annotation == null) {
-            log_message(`Annotation ${annotation_id} not found in subtask ${source_key}`, LogLevel.WARNING, true);
-            return null;
-        }
-        let move = cut;
-        if (cut && (source_key !== this.get_current_subtask_key() || this.is_current_subtask_read_only())) {
-            log_message("Cut only removes annotations from the current, writable subtask; copied instead", LogLevel.WARNING, true);
-            move = false;
-        }
-        let offer_choice = false;
-        if (class_id === null && this.can_paste_into_subtask(annotation, target_key)) {
-            const source_class_name = this.get_class_name(Number(get_annotation_class_id(annotation)), source_key);
-            const matched = this.match_paste_class_id(annotation, target_key, source_class_name);
-            offer_choice = choose_class && this.config["paste_class_choice"] && matched === null;
-            class_id = this.resolve_paste_class_id(annotation, target_key, source_class_name);
-        }
-        const new_id = this.paste_annotation(annotation, target_key, class_id, offset, !move, source_key);
-        if (new_id === null) return null;
-
-        if (move) {
-            this._record_move_annotation(annotation_id, target_key, new_id, false);
-        }
-
-        if (this.config["paste_switch_to_target"] && target_key !== this.get_current_subtask_key()) {
-            this.set_subtask(target_key);
-        }
-        if (offer_choice) {
-            this._offer_pasted_class_choice(new_id, target_key);
-        }
-        return new_id;
+        return copy_annotation_to_subtask(this, annotation_id, source_key, target_key, class_id, cut, choose_class, offset);
     }
 
-    /**
-     * Find an annotation in `target_key` that was pasted from
-     * `annotation_id` in `source_key` (via `annotation_meta.copied_from`) and
-     * has not been deleted by a human (filter-hidden copies count).
-     *
-     * @param {string} annotation_id source annotation
-     * @param {string} source_key subtask the source lives in
-     * @param {string} target_key subtask to search
-     * @returns {string|null} id of the copy, or null when there is none
-     */
     find_pasted_copy(annotation_id, source_key, target_key) {
-        const target = this.subtasks[target_key];
-        if (target == null) return null;
-        for (const copy_id of target["annotations"]["ordering"]) {
-            const copy = target["annotations"]["access"][copy_id];
-            // Filter-hidden copies still count; only a human deletion clears the guard
-            if (copy["deprecated_by"]?.["human"]) continue;
-            const from = copy["annotation_meta"]?.["copied_from"];
-            if (from?.["subtask_key"] === source_key && from?.["annotation_id"] === annotation_id) {
-                return copy_id;
-            }
-        }
-        return null;
+        return find_pasted_copy(this, annotation_id, source_key, target_key);
     }
 
-    /**
-     * Spatial annotations in `target_key` linked to `annotation_id` in
-     * `source_key`: its copies, the annotation it was copied from, and those
-     * sharing a value under `config.annotation_link_meta_key`. Human-deleted
-     * annotations are skipped; filter-hidden ones count.
-     *
-     * @param {string} annotation_id
-     * @param {string} source_key subtask the annotation lives in
-     * @param {string} target_key subtask to search
-     * @returns {string[]}
-     */
     find_counterparts(annotation_id, source_key, target_key) {
-        const source = this.subtasks[source_key]?.["annotations"]["access"][annotation_id];
-        const target = this.subtasks[target_key];
-        if (source == null || target == null || source_key === target_key) return [];
-        const link_values = new Set(this._get_link_values(source));
-        const source_from = source["annotation_meta"]?.["copied_from"];
-        const ids = [];
-        for (const candidate_id of target["annotations"]["ordering"]) {
-            const candidate = target["annotations"]["access"][candidate_id];
-            if (candidate["deprecated_by"]?.["human"]) continue;
-            const spatial_type = candidate["spatial_type"];
-            if (NONSPATIAL_MODES.includes(spatial_type) || DELETE_MODES.includes(spatial_type)) continue;
-            const from = candidate["annotation_meta"]?.["copied_from"];
-            if (
-                (from?.["subtask_key"] === source_key && from?.["annotation_id"] === annotation_id) ||
-                (source_from?.["subtask_key"] === target_key && source_from?.["annotation_id"] === candidate_id) ||
-                this._get_link_values(candidate).some((value) => link_values.has(value))
-            ) {
-                ids.push(candidate_id);
-            }
-        }
-        return ids;
+        return find_counterparts(this, annotation_id, source_key, target_key);
     }
 
-    // Non-empty strings under `config.annotation_link_meta_key` (a string or string[])
-    _get_link_values(annotation) {
-        const key = this.config["annotation_link_meta_key"];
-        if (key == null) return [];
-        const value = annotation["annotation_meta"]?.[key];
-        return (Array.isArray(value) ? value : [value]).filter((v) => typeof v === "string" && v !== "");
+    delete_counterparts(annotation_id, source_key, target_key, erase = null, switch_to_target = true) {
+        return delete_counterparts(this, annotation_id, source_key, target_key, erase, switch_to_target);
     }
 
-    /**
-     * Remove an annotation's counterparts (see `find_counterparts`) from a
-     * writable subtask. Erasing (bitmask sources only) subtracts the source
-     * from its bitmask counterparts (a mask erased to nothing is deleted;
-     * other counterparts are left alone); otherwise every counterpart is
-     * deleted. Recorded as one `delete_counterparts` action on the target's stream.
-     * `config.paste_switch_to_target` then switches to the target.
-     *
-     * @param {string} annotation_id
-     * @param {string} source_key subtask the annotation lives in
-     * @param {string} target_key subtask to remove counterparts from
-     * @param {boolean | null} erase default: whether the source is a bitmask
-     * @returns {string[]} ids of the changed counterparts
-     */
-    delete_counterparts(annotation_id, source_key, target_key, erase = null) {
-        const source = this.subtasks[source_key]?.["annotations"]["access"][annotation_id];
-        const target = this.subtasks[target_key];
-        if (source == null || target == null) {
-            log_message(`Annotation ${annotation_id} or subtask ${target_key} not found`, LogLevel.WARNING, true);
-            return [];
-        }
-        if (target["read_only"] === true) {
-            log_message(`Subtask ${target_key} is read-only; nothing removed`, LogLevel.WARNING, true);
-            return [];
-        }
-        const is_bitmask = source["spatial_type"] === "bitmask";
-        erase ??= is_bitmask;
-        if (erase && !is_bitmask) {
-            log_message(`Only a bitmask can be erased from subtask ${target_key}`, LogLevel.WARNING, true);
-            return [];
-        }
-        const source_mask = erase ? this.get_bitmask(source) : null;
-        const before = { masks: {}, deprecated_ids: [] };
-        const after = { masks: {}, deprecated_ids: [] };
-        for (const id of this.find_counterparts(annotation_id, source_key, target_key)) {
-            const counterpart = target["annotations"]["access"][id];
-            if (!erase) {
-                before.deprecated_ids.push(id);
-                continue;
-            }
-            if (counterpart["spatial_type"] !== "bitmask") continue;
-            const current_mask = this.get_bitmask(counterpart);
-            const mask = current_mask.clone();
-            if (!mask.subtract(source_mask)) continue;
-            before.masks[id] = current_mask.to_rle();
-            after.masks[id] = mask.to_rle();
-            if (mask.is_empty()) before.deprecated_ids.push(id);
-        }
-        after.deprecated_ids = before.deprecated_ids;
-        const changed_ids = [...new Set([...Object.keys(after.masks), ...after.deprecated_ids])];
-        if (changed_ids.length === 0) {
-            log_message(`Nothing to remove from subtask ${target_key}`, LogLevel.INFO, true);
-            return [];
-        }
-        this._apply_counterpart_removal(after, target_key, true);
-        this._record_delete_counterparts(annotation_id, target_key, { before, after }, false);
-        if (this.config["paste_switch_to_target"] && target_key !== this.get_current_subtask_key()) {
-            this.set_subtask(target_key);
-        }
-        return changed_ids;
-    }
-
-    _record_delete_counterparts(annotation_id, target_key, payload, is_redo) {
-        const ids = new Set([...Object.keys(payload.after.masks), ...payload.after.deprecated_ids]);
-        record_action(this, {
-            act_type: "delete_counterparts",
-            annotation_id: annotation_id,
-            frame: this.state["current_frame"],
-            undo_payload: payload,
-            redo_payload: payload,
-            affected: [...ids].map((id) => ({ annotation_id: id, subtask_key: target_key })),
-        }, is_redo, true, target_key);
-    }
-
-    // Set masks and deprecation from a `delete_counterparts` payload half, then redraw
-    _apply_counterpart_removal(state, subtask_key, deprecated) {
-        const access = this.subtasks[subtask_key]["annotations"]["access"];
-        const ids = new Set();
-        for (const [id, rle] of Object.entries(state.masks)) {
-            const annotation = access[id];
-            if (annotation === undefined) continue;
-            annotation["spatial_payload"] = rle;
-            this.set_bitmask_from_rle(annotation, rle);
-            this.rebuild_bitmask_containing_box(annotation);
-            ids.add(id);
-        }
-        for (const id of state.deprecated_ids) {
-            if (access[id] === undefined) continue;
-            mark_deprecated(access[id], deprecated);
-            if (deprecated) this.release_isolation_if_deprecated(id, subtask_key);
-            ids.add(id);
-        }
-        this.redraw_multiple_spatial_annotations([...ids], subtask_key);
-        if ([...ids].some((id) => access[id]["spatial_type"] === "polyline")) {
-            this.update_filter_distance(null, false, true);
-        }
-        this.toolbox.redraw_update_items(this);
-    }
-
-    /**
-     * Undo `delete_counterparts`: restore the masks and deletions in the current subtask.
-     *
-     * @param {object} undo_payload `{ before, after }`
-     */
     delete_counterparts__undo(undo_payload) {
-        this._apply_counterpart_removal(undo_payload.before, this.get_current_subtask_key(), false);
+        return delete_counterparts__undo(this, undo_payload);
     }
 
-    /**
-     * Redo `delete_counterparts` in the current subtask.
-     *
-     * @param {string} annotation_id source annotation
-     * @param {object} redo_payload `{ before, after }`
-     */
     delete_counterparts__redo(annotation_id, redo_payload) {
-        const subtask_key = this.get_current_subtask_key();
-        this._apply_counterpart_removal(redo_payload.after, subtask_key, true);
-        this._record_delete_counterparts(annotation_id, subtask_key, redo_payload, true);
+        return delete_counterparts__redo(this, annotation_id, redo_payload);
+    }
+
+    get_counterpart_class_changes(annotation_id, source_key, target_key) {
+        return get_counterpart_class_changes(this, annotation_id, source_key, target_key);
+    }
+
+    set_counterparts_class(annotation_id, source_key, target_key, switch_to_target = true) {
+        return set_counterparts_class(this, annotation_id, source_key, target_key, switch_to_target);
+    }
+
+    set_counterparts_class__undo(undo_payload) {
+        return set_counterparts_class__undo(this, undo_payload);
+    }
+
+    set_counterparts_class__redo(annotation_id, redo_payload) {
+        return set_counterparts_class__redo(this, annotation_id, redo_payload);
+    }
+
+    get_merge_options(annotation_id, source_key = null) {
+        return get_merge_options(this, annotation_id, source_key);
+    }
+
+    apply_merge_options(merges, overlap = "none", source_key = null, switch_to_target = true) {
+        return apply_merge_options(this, merges, overlap, source_key, switch_to_target);
+    }
+
+    apply_merge_option__undo(undo_payload) {
+        return apply_merge_option__undo(this, undo_payload);
+    }
+
+    apply_merge_option__redo(annotation_id, redo_payload) {
+        return apply_merge_option__redo(this, annotation_id, redo_payload);
+    }
+
+    move_annotation__undo(annotation_id, undo_payload) {
+        return move_annotation__undo(this, annotation_id, undo_payload);
+    }
+
+    move_annotation__redo(annotation_id, redo_payload) {
+        return move_annotation__redo(this, annotation_id, redo_payload);
+    }
+
+    _get_annotations_center(annotation_ids, subtask_key) {
+        return get_annotations_center(this, annotation_ids, subtask_key);
+    }
+
+    copy_annotation_to_clipboard(annotation_id = null, cut = false) {
+        return copy_annotation_to_clipboard(this, annotation_id, cut);
+    }
+
+    copy_annotations_to_clipboard(annotation_ids, cut = false) {
+        return copy_annotations_to_clipboard(this, annotation_ids, cut);
+    }
+
+    paste_annotation_from_clipboard(envelope = null) {
+        return paste_annotation_from_clipboard(this, envelope);
+    }
+
+    copy_annotations_to_subtask(annotation_ids, source_key, target_key, cut = false, choose_class = false) {
+        return copy_annotations_to_subtask(this, annotation_ids, source_key, target_key, cut, choose_class);
     }
 
     /**
@@ -5066,173 +4812,16 @@ export class ULabel {
     }
 
     /**
-     * Deprecate the source of a move and record the compound action on the
-     * current (source) subtask's stream. The copy must already be in place.
+     * Delete the current subtask's selected annotations as one undo step.
      *
-     * @param {string} annotation_id source annotation in the current subtask
-     * @param {string} target_key subtask holding the copy
-     * @param {string} copy_id id of the copy
-     * @param {boolean} is_redo
+     * @returns {boolean} whether anything was deleted
      */
-    _record_move_annotation(annotation_id, target_key, copy_id, is_redo) {
-        const spatial_type = this.get_current_subtask()["annotations"]["access"][annotation_id]["spatial_type"];
-        this.delete_annotation(annotation_id, is_redo, false);
-        let frame = this.state["current_frame"];
-        if (MODES_3D.includes(spatial_type)) {
-            frame = null;
-        }
-        const copy = this.subtasks[target_key]["annotations"]["access"][copy_id];
-        record_action(this, {
-            act_type: "move_annotation",
-            annotation_id: annotation_id,
-            frame: frame,
-            undo_payload: { target_subtask_key: target_key, copy_id: copy_id },
-            redo_payload: { target_subtask_key: target_key, annotation: copy },
-            affected: [{ annotation_id: copy_id, subtask_key: target_key }],
-        }, is_redo);
-    }
-
-    /**
-     * Undo a move: restore the source in the current subtask and drop the
-     * copy from the target, along with everything the target recorded about
-     * the copy (its edits there can no longer be replayed) and any copies
-     * made by moving it on again.
-     *
-     * @param {string} annotation_id
-     * @param {object} undo_payload `{ target_subtask_key, copy_id }`
-     */
-    move_annotation__undo(annotation_id, undo_payload) {
-        mark_deprecated(this.get_current_subtask()["annotations"]["access"][annotation_id], false);
-        this._discard_moved_copy(undo_payload.copy_id, undo_payload.target_subtask_key);
-        this.toolbox.redraw_update_items(this);
-    }
-
-    /**
-     * Redo a move: re-insert the copy in the target and deprecate the source
-     * again.
-     *
-     * @param {string} annotation_id
-     * @param {object} redo_payload `{ target_subtask_key, annotation }`
-     */
-    move_annotation__redo(annotation_id, redo_payload) {
-        const target_key = redo_payload.target_subtask_key;
-        this._insert_pasted_annotation(redo_payload.annotation, target_key, true, false);
-        this._record_move_annotation(annotation_id, target_key, redo_payload.annotation["id"], true);
-    }
-
-    /**
-     * When a pasted annotation could take several classes in its subtask, make
-     * that subtask current and open the class pie on the copy.
-     *
-     * @param {string} annotation_id id of the pasted annotation
-     * @param {string} target_key subtask it was pasted into
-     */
-    _offer_pasted_class_choice(annotation_id, target_key) {
-        const annotation = this.subtasks[target_key]["annotations"]["access"][annotation_id];
-        if (this._get_compatible_class_ids(annotation, target_key).length <= 1) return;
-        if (target_key !== this.get_current_subtask_key()) {
-            this.set_subtask(target_key);
-        }
-        const cbox = annotation["containing_box"];
-        if (cbox != null) {
-            this.show_id_dialog((cbox.tlx + cbox.brx) / 2, (cbox.tly + cbox.bry) / 2, annotation_id, false);
-        }
-    }
-
-    /**
-     * Put the hovered annotation (or `annotation_id`) on the in-memory
-     * clipboard; cut also deletes it from the current subtask. Returns the
-     * JSON envelope for the system clipboard, or null when nothing was copied.
-     *
-     * @param {string|null} annotation_id defaults to the hovered annotation
-     * @param {boolean} cut delete the source (current subtask must be writable)
-     * @returns {object|null} `{ ulabel_annotation: 1, image_width, image_height, source_subtask_key, annotation }`
-     */
-    copy_annotation_to_clipboard(annotation_id = null, cut = false) {
-        const subtask_key = this.get_current_subtask_key();
-        const subtask = this.subtasks[subtask_key];
-        annotation_id ??= subtask["state"]["edit_candidate"]?.["annid"] ?? null;
-        if (annotation_id === null) return null;
-        const annotation = subtask["annotations"]["access"][annotation_id];
-        if (annotation == null || annotation["deprecated"]) return null;
-        const spatial_type = annotation["spatial_type"];
-        if (NONSPATIAL_MODES.includes(spatial_type) || DELETE_MODES.includes(spatial_type)) return null;
-        if (cut && this.is_subtask_edit_locked()) return null;
-
-        const copy = JSON.parse(JSON.stringify(annotation));
-        if (spatial_type === "bitmask") {
-            copy["spatial_payload"] = this.get_bitmask(annotation).to_rle();
-        }
-        const envelope = {
-            ulabel_annotation: 1,
-            copy_id: uuidv4(),
-            copied_at: Date.now(),
-            image_width: this.config["image_width"],
-            image_height: this.config["image_height"],
-            source_subtask_key: subtask_key,
-            source_class_name: this.get_class_name(Number(get_annotation_class_id(annotation)), subtask_key),
-            annotation: copy,
-            paste_counts: {},
-        };
-        this.state["clipboard"] = envelope;
-        if (cut) {
-            this.delete_annotation(annotation_id);
-        }
-        return envelope;
-    }
-
-    /**
-     * Paste a clipboard envelope into the current subtask. Without an
-     * argument the in-memory clipboard is used. The first paste into another
-     * subtask keeps the coordinates; a paste back into the source subtask,
-     * and every repeat paste into the same subtask, is offset by a further
-     * `PASTE_OFFSET_PX` so each copy is visible. When the source class has
-     * no counterpart in the target (by id or name), the class pie opens on
-     * the copy if several classes could take it and
-     * `config.paste_class_choice` is on.
-     *
-     * @param {object|null} envelope as produced by `copy_annotation_to_clipboard`
-     * @returns {string|null} id of the pasted annotation
-     */
-    paste_annotation_from_clipboard(envelope = null) {
-        envelope ??= this.state["clipboard"];
-        if (envelope == null || envelope["annotation"] == null) return null;
-        // The system clipboard yields a fresh parse each paste; the in-memory
-        // envelope for the same copy carries the running paste counts. A
-        // different, newer in-memory copy wins over a stale system payload
-        // (e.g. a menu copy whose system clipboard write failed)
-        const stored = this.state["clipboard"];
-        const same_copy = envelope["copy_id"] != null && stored?.["copy_id"] === envelope["copy_id"];
-        const stored_newer = (stored?.["copied_at"] ?? 0) > (envelope["copied_at"] ?? 0);
-        if (stored != null && stored !== envelope && (same_copy || stored_newer)) {
-            envelope = stored;
-        }
-        if (envelope["image_width"] !== this.config["image_width"] || envelope["image_height"] !== this.config["image_height"]) {
-            log_message("Clipboard annotation belongs to an image of different dimensions; not pasted", LogLevel.WARNING, true);
-            return null;
-        }
-        const target_key = this.get_current_subtask_key();
-        if (!this.can_paste_into_subtask(envelope["annotation"], target_key)) {
-            log_message(`No class in subtask ${target_key} accepts a ${envelope["annotation"]["spatial_type"]} annotation`, LogLevel.WARNING, true);
-            return null;
-        }
-        this.state["clipboard"] = envelope;
-        envelope["paste_counts"] ??= {};
-        // A paste onto the source keeps its class and starts nudged; elsewhere
-        // only repeats are nudged
-        const same_subtask = envelope["source_subtask_key"] === target_key;
-        const steps = (envelope["paste_counts"][target_key] ?? 0) + (same_subtask ? 1 : 0);
-        const offset = [PASTE_OFFSET_PX * steps, PASTE_OFFSET_PX * steps];
-        const source_class_name = envelope["source_class_name"] ?? null;
-        const matched = this.match_paste_class_id(envelope["annotation"], target_key, source_class_name);
-        const class_id = this.resolve_paste_class_id(envelope["annotation"], target_key, source_class_name);
-        const new_id = this.paste_annotation(envelope["annotation"], target_key, class_id, offset, true, envelope["source_subtask_key"] ?? null);
-        if (new_id === null) return null;
-        envelope["paste_counts"][target_key] = (envelope["paste_counts"][target_key] ?? 0) + 1;
-        if (matched === null && this.config["paste_class_choice"]) {
-            this._offer_pasted_class_choice(new_id, target_key);
-        }
-        return new_id;
+    delete_selected_annotations() {
+        if (this.is_subtask_edit_locked()) return false;
+        const ids = this.get_selected_annotation_ids();
+        if (ids.length === 0) return false;
+        this.run_action_batch(() => ids.forEach((id) => this.delete_annotation(id)));
+        return true;
     }
 
     /**
@@ -5270,10 +4859,8 @@ export class ULabel {
         if (this.state["context_menu_annid"] === annotation_id) {
             this.hide_context_menu();
         }
-        // Deleting the isolated annotation must bring the others back
-        if (current_subtask["state"]["isolated_annid"] === annotation_id) {
-            this.isolate_annotation(null);
-        }
+        // A deleted annotation leaves the isolation; the last one leaving shows all again
+        this.release_isolated_annotation(annotation_id);
 
         // Deprecate the annotation and redraw it
         mark_deprecated(annotations[annotation_id], true);
@@ -5331,6 +4918,7 @@ export class ULabel {
         const deprecated_by = annotation?.["deprecated_by"];
         if (deprecated_by?.["human"] !== true) return false;
         if (Object.entries(deprecated_by).some(([key, value]) => key !== "human" && value)) return false;
+        if (is_nonspatial_answer_taken(this, this.get_current_subtask_key(), annotation)) return false;
         const spatial_payload = annotation["spatial_payload"];
         switch (annotation["spatial_type"]) {
             case "delete_polygon":
@@ -5363,7 +4951,7 @@ export class ULabel {
             for (let i = stream.length - 1; i >= 0; i--) {
                 const action = stream[i];
                 if (action["stamped_at"] !== stamp) continue;
-                if (key === subtask_key && action["annotation_id"] === annotation_id) {
+                if (key === subtask_key && action["annotation_id"] === annotation_id && action_owns_annotation_id(action)) {
                     return { at: action["prev_timestamp"], by: action["prev_user"] };
                 }
                 const idx = (action["affected"] ?? []).findIndex(
@@ -5756,6 +5344,13 @@ export class ULabel {
 
     create_nonspatial_annotation(annotation_id = null, redo_payload = null) {
         const current_subtask = this.get_current_subtask();
+        if (
+            redo_payload === null &&
+            !can_add_nonspatial_annotation(this, this.get_current_subtask_key(), current_subtask["state"]["annotation_mode"])
+        ) {
+            log_message("This subtask allows one whole-image/global annotation, and it already has one.", LogLevel.INFO, true);
+            return;
+        }
         // A new annotation would be hidden by an active isolation
         this.isolate_annotation(null);
         let redoing = false;
@@ -6849,7 +6444,7 @@ export class ULabel {
             // Read-only masks act as barriers: clip the active mask around them instead of
             // carving them, preserving both the read-only contract and overwrite's mutual
             // exclusion invariant on export.
-            if (this.subtasks[st]["read_only"]) {
+            if (this.subtasks[st].is_read_only()) {
                 active_mask.subtract_intersection_in_box(delta, other_mask, box);
                 continue;
             }
@@ -7423,9 +7018,7 @@ export class ULabel {
     finish_annotation__undo(annotation_id) {
         const current_subtask = this.get_current_subtask();
         // The isolation must not outlive its target
-        if (current_subtask["state"]["isolated_annid"] === annotation_id) {
-            this.isolate_annotation(null);
-        }
+        this.release_isolated_annotation(annotation_id);
         // Deprecate the annotation
         mark_deprecated(current_subtask["annotations"]["access"][annotation_id], true);
     }
@@ -8366,6 +7959,34 @@ export class ULabel {
             // TODO This assumes no pins
             this.set_id_dialog_payload_nopin(pos_evt.class_ind, pos_evt.dist_prop);
             this.update_id_dialog_display(front);
+            const class_id = current_subtask["class_ids"][pos_evt.class_ind];
+            this.set_id_dialog_class_name(this.get_class_name(class_id, this.state.current_subtask) ?? "", front);
+        }
+    }
+
+    // Show `name` in the centre of the current subtask's id dialog
+    set_id_dialog_class_name(name, front = false) {
+        const state = this.get_current_subtask()["state"];
+        const label = $(`#${front ? state["idd_id_front"] : state["idd_id"]} .idd-class-name`)[0];
+        // The shown text may be truncated, so compare against the full name
+        if (label === undefined || label.dataset.name === name) return;
+        label.dataset.name = name;
+        label.textContent = name;
+        const overflows = () => label.scrollWidth > label.clientWidth || label.scrollHeight > label.clientHeight;
+
+        // Lines only break between words, so shrink the font until the longest word and all lines fit
+        let font_size = 11;
+        label.style.fontSize = `${font_size}px`;
+        while (font_size > 8 && overflows()) {
+            font_size -= 0.5;
+            label.style.fontSize = `${font_size}px`;
+        }
+
+        // Still too long at the smallest readable size: trim characters and end with an ellipsis
+        let shown = name;
+        while (shown.length > 1 && overflows()) {
+            shown = shown.slice(0, -1);
+            label.textContent = `${shown.trimEnd()}…`;
         }
     }
 
@@ -8491,7 +8112,31 @@ export class ULabel {
         // Write the chosen wedge into the payload; the assignment below reads it.
         // Without this, a click with no preceding hover would assign stale state.
         this.handle_id_dialog_hover(mouse_event, pos_evt);
-        this.assign_annotation_id(annotation_id);
+        // A pie pick (no explicit target) also applies to the dialog's batch
+        const batch_ids = annotation_id === null ? current_subtask["state"]["idd_batch_ids"] : [];
+        if (batch_ids.length === 0) {
+            this.assign_annotation_id(annotation_id);
+        } else {
+            const access = current_subtask["annotations"]["access"];
+            const new_payload = JSON.stringify(current_subtask["state"]["id_payload"]);
+            // Unchanged annotations are skipped: assigning one would hide the dialog and reset the payload
+            const ids = [target_annotation_id, ...batch_ids].filter((id) => {
+                const candidate = access[id];
+                return candidate != null && !candidate["deprecated"] &&
+                    can_annotation_be_class(this, candidate, target_class_id) &&
+                    JSON.stringify(candidate["classification_payloads"]) !== new_payload;
+            });
+            if (ids.length === 0) {
+                this.hide_id_dialog();
+                this.suggest_edits(null);
+            } else {
+                // Each assignment's dialog teardown resets id_payload, so restore the pick before each
+                this.run_action_batch(() => ids.forEach((id) => {
+                    current_subtask["state"]["id_payload"] = JSON.parse(new_payload);
+                    this.assign_annotation_id(id);
+                }));
+            }
+        }
         current_subtask["state"]["first_explicit_assignment"] = false;
     }
 
@@ -8532,6 +8177,52 @@ export class ULabel {
         const global_id = `global_annotation_confidence__${subtask_key}`;
         $(`#${global_id} .annotation-confidence-classname`).text(class_name);
         $(`#${global_id} .annotation-confidence-value`).text(`Confidence: ${confidence.toFixed(2)}`);
+
+        // Non-zero runner-ups, up to config.confidence_card_classes - 1
+        const extra = Math.max(0, Math.floor(this.config["confidence_card_classes"]) - 1);
+        const runner_ups = get_class_confidences(active_annotation, current_subtask["class_defs"])
+            .filter((entry) => String(entry.class_id) !== String(best_class_id))
+            .slice(0, extra);
+        const others = $(`#${global_id} .annotation-confidence-others`);
+        others.empty();
+        for (const entry of runner_ups) {
+            others.append($("<div>").text(`${entry.name}: ${entry.confidence.toFixed(2)}`));
+        }
+        others.css("display", runner_ups.length > 0 ? "block" : "none");
+
+        const host_lines = this.get_hover_card_text_lines(active_annotation, subtask_key);
+        const host_text = $(`#${global_id} .annotation-confidence-host-text`);
+        host_text.empty();
+        for (const line of host_lines) {
+            host_text.append($("<div>").text(line));
+        }
+        host_text.css("display", host_lines.length > 0 ? "block" : "none");
+    }
+
+    get_hover_card_text_lines(annotation, subtask_key) {
+        const callback = this.config["hover_card_text"];
+        if (typeof callback !== "function") return [];
+        // Keyed on the object, not the id: set_annotations swaps in new objects under the same ids
+        const cache = this.state["hover_card_text_cache"];
+        if (cache && cache.annotation === annotation && cache.subtask_key === subtask_key) return cache.lines;
+
+        let lines = [];
+        try {
+            const result = callback(annotation, subtask_key);
+            lines = (Array.isArray(result) ? result : [result])
+                .filter((line) => line !== null && line !== undefined && line !== "")
+                .map(String)
+                .slice(0, 5);
+        } catch (error) {
+            // WARNING, not ERROR: log_message throws on ERROR, which would break hovering
+            log_message(`hover_card_text failed for annotation ${annotation["id"]}: ${error}`, LogLevel.WARNING, true);
+        }
+        this.state["hover_card_text_cache"] = { annotation, subtask_key, lines };
+        return lines;
+    }
+
+    clear_hover_card_text_cache() {
+        this.state["hover_card_text_cache"] = null;
     }
 
     // ================= Viewer/Annotation Interaction Handlers  =================
@@ -8564,9 +8255,12 @@ export class ULabel {
         const idd_visible = this.get_current_subtask()["state"]["idd_visible"];
         const edit_candidate = this.get_current_subtask()["state"]["edit_candidate"];
         this.state["last_move"] = mouse_event;
+        this.release_hover_suppression(mouse_event);
         // If the ID dialog is visible, let it's own handler take care of this
         // If not dragging...
         if (this.drag_state["active_key"] === null) {
+            // A drag reset elsewhere (e.g. an API edit mid-drag) can orphan the box
+            remove_select_box(this);
             if (idd_visible || this.is_context_menu_open()) {
                 return;
             }
@@ -8586,6 +8280,8 @@ export class ULabel {
                 this.move_brush_circle(gmx, gmy);
             } else if (
                 mouse_event.shiftKey &&
+                // Ctrl+Shift is a deselect box, not a new complex layer
+                !(mouse_event.ctrlKey || mouse_event.metaKey) &&
                 annotation_mode === "polygon" &&
                 !this.is_subtask_edit_locked() &&
                 edit_candidate != null &&
@@ -8630,6 +8326,9 @@ export class ULabel {
                     if (!idd_visible) {
                         this.schedule_continue_move(mouse_event);
                     }
+                    break;
+                case "select_box":
+                    continue_select_box(this, mouse_event);
                     break;
             }
         }
@@ -8738,6 +8437,9 @@ export class ULabel {
             case "move":
                 this.begin_move(mouse_event);
                 break;
+            case "select_box":
+                begin_select_box(this, mouse_event);
+                break;
             default:
                 // No handling necessary for pan and zoom until mousemove
                 break;
@@ -8798,6 +8500,9 @@ export class ULabel {
             case "move":
                 this.finish_move(mouse_event);
                 break;
+            case "select_box":
+                finish_select_box(this, mouse_event);
+                break;
             default:
                 // No handling necessary for pan and zoom until mousemove
                 break;
@@ -8805,6 +8510,37 @@ export class ULabel {
 
         this.drag_state["active_key"] = null;
         this.drag_state["release_button"] = null;
+    }
+
+    /**
+     * Hide the hover outline after a selection click so the selection outline
+     * (which looks the same) shows whether the click selected or deselected.
+     * It comes back once the mouse moves past the click tolerance.
+     */
+    suppress_hover_until_move(mouse_event) {
+        this.state["hover_suppressed_at"] = [mouse_event.clientX, mouse_event.clientY];
+        this.hide_global_edit_suggestion();
+    }
+
+    /**
+     * End hover suppression if `mouse_event` is far enough from the click.
+     * Returns true when it ended.
+     */
+    release_hover_suppression(mouse_event) {
+        const point = this.state["hover_suppressed_at"];
+        if (point == null) return false;
+        if (Math.hypot(mouse_event.clientX - point[0], mouse_event.clientY - point[1]) <= CLICK_MOVE_TOLERANCE_PX) return false;
+        this.state["hover_suppressed_at"] = null;
+        return true;
+    }
+
+    /**
+     * Abandon an in-progress Ctrl+drag selection box and restore the selection it started from.
+     *
+     * @returns {boolean} whether a box was cancelled
+     */
+    cancel_select_box() {
+        return cancel_select_box(this);
     }
 
     // Pan to correct location given mouse dragging
@@ -9252,6 +8988,7 @@ export class ULabel {
         if (subtask !== null && subtask !== this.state["current_subtask"]) {
             return;
         }
+        remove_select_box(this);
         this.drag_state = ULabel.build_initial_drag_state();
     }
 
@@ -9260,7 +8997,7 @@ export class ULabel {
             active_key: null,
             release_button: null,
         };
-        for (const drag_key of ["annotation", "brush", "edit", "pan", "zoom", "move", "right"]) {
+        for (const drag_key of ["annotation", "brush", "edit", "pan", "zoom", "move", "right", "select_box"]) {
             drag_state[drag_key] = {
                 mouse_start: null, // Screen coordinates where the current mouse drag started
                 offset_start: null, // Scroll values where the current mouse drag started
@@ -9395,6 +9132,7 @@ export class ULabel {
         this.subtasks[subtask]["actions"]["undone_stack"] = [];
         // The isolated id is about to stop existing; the redraw below repaints
         this.isolate_annotation(null, subtask, false);
+        this.clear_selection(subtask);
 
         const outgoing_annotations = this.subtasks[subtask]["annotations"];
         ULabel.process_resume_from(this, subtask, { resume_from: new_annotations });

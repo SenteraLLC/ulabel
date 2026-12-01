@@ -1,6 +1,7 @@
 import { ULabelAnnotation } from "./src/annotation";
 import { AllowedToolboxItem, Configuration } from "./src/configuration";
 import { FilterDistanceOverlay } from "./src/overlays";
+import type { ULabelMask, ULabelMaskPayload } from "./src/mask_utils";
 import { ULabelSubtask } from "./src/subtask";
 import { Toolbox, AnnotationResizeItem } from "./src/toolbox";
 
@@ -264,11 +265,53 @@ export type AnnoScalingMode = "fixed" | "inverse-zoom" | "match-zoom";
 // when painting. Resolution is deferred to the end of a stroke.
 export type BrushOverlapMode = "none" | "exclude" | "overwrite";
 
+/**
+ * A mask an annotation offers to merge into bitmasks of another subtask (see `merge_options_meta_key`).
+ * `targets` are `annotation_link_meta_key` values naming the bitmasks in `subtask_key` to join; the first
+ * target's annotation survives as the union of `mask` and every target, the others are deleted. With no
+ * `targets`, the mask is added as a new object, with the class and `copied_from` link Copy to would give it.
+ */
+export type ULabelMergeOption = {
+    /**
+     * Identifies one merge operation into `subtask_key`, across all annotations: give distinct operations distinct ids.
+     * Options sharing `subtask_key` and `id` apply once in a bulk merge (the first wins), even if their masks differ.
+     */
+    id: string;
+    /** Context menu text. */
+    label: string;
+    subtask_key: string;
+    /** COCO RLE over the full image. */
+    mask: ULabelMaskPayload;
+    /**
+     * Annotation ids or `annotation_link_meta_key` values of bitmasks in `subtask_key`, on the source's frame; the first survives.
+     * Empty adds the mask as a new object. When any listed target is gone, the option no longer applies.
+     */
+    targets: string[];
+};
+
+/** A merge option resolved against the current annotations (see `get_merge_options`). */
+export type ULabelMergeOptionInfo = {
+    id: string;
+    label: string;
+    subtask_key: string;
+    /** Annotations the merge joins; the first survives. Empty when the merge adds a new object. */
+    target_ids: string[];
+    /** Other live bitmasks in `subtask_key` the mask overlaps. */
+    conflict_ids: string[];
+    /** Id of an earlier option of the same annotation that does the same (same target subtask, resolved targets and mask), else null. */
+    duplicate_of: string | null;
+};
+
+/** An annotation and the id of one of its merge options. */
+export type ULabelMergeRequest = { annotation_id: string; option_id: string };
+
 export type ULabelActionType = "create_nonspatial_annotation" |
     "create_annotation" |
     "paste_annotation" |
     "move_annotation" |
     "delete_counterparts" |
+    "set_counterparts_class" |
+    "apply_merge_option" |
     "begin_annotation" |
     "continue_annotation" |
     "finish_annotation" |
@@ -332,10 +375,30 @@ export type ULabelClipboardEnvelope = {
     paste_counts?: Record<string, number>;
 };
 
+// One annotation in a multi clipboard envelope
+export type ULabelClipboardItem = {
+    annotation: ULabelAnnotation;
+    // Name of its source class, so a target without the same class id can match by name
+    source_class_name?: string | null;
+};
+
+// Clipboard payload for several annotations (a copied/cut selection); fields as in `ULabelClipboardEnvelope`
+export type ULabelMultiClipboardEnvelope = {
+    ulabel_annotation: 2;
+    copy_id: string;
+    copied_at?: number;
+    image_width: number;
+    image_height: number;
+    source_subtask_key: string;
+    annotations: ULabelClipboardItem[];
+    paste_counts?: Record<string, number>;
+};
+
 export type ULabelActionRaw = {
     act_type: ULabelActionType;
     annotation_id: string | null;
-    frame: number;
+    // Null for frame-independent (3D-mode) annotations
+    frame: number | null;
     redo_payload: object;
     undo_payload: object;
     affected?: ULabelActionAffected[];
@@ -349,7 +412,7 @@ export type ULabelActionRaw = {
 export type ULabelAction = {
     act_type: ULabelActionType;
     annotation_id: string | null;
-    frame: number;
+    frame: number | null;
     redo_payload: string; // Stringified object
     undo_payload: string; // Stringified object
     prev_timestamp: string;
@@ -362,6 +425,8 @@ export type ULabelAction = {
     // Subtask the user was in when the action was triggered (or last redone)
     origin_subtask_key?: string;
     is_internal_undo?: boolean;
+    // Shared by every action of one bulk operation; undo/redo treat them as one step
+    batch_id?: string;
 };
 
 export type ULabelActionCandidate = {
@@ -402,12 +467,38 @@ export type ULabelConstructorArgs = {
     allow_body_move?: boolean;
     /** Open the class pie on a paste whose source class has no id/name match in the target. Default true; false takes the target's active class. */
     paste_class_choice?: boolean;
-    /** Make the target the current subtask after a copy/move or `delete_counterparts`, and the writable subtask on undo/redo from a read-only one. Default false. */
+    /** Make the target the current subtask after a copy/move, `delete_counterparts`, `set_counterparts_class` or `apply_merge_options`, and the writable subtask on undo/redo from a read-only one. Default false. */
     paste_switch_to_target?: boolean;
     /** `annotation_meta` key whose value (string or string[]) links annotations across subtasks; any shared value links. Copies drop it. Default null. */
     annotation_link_meta_key?: string | null;
     /** Context menu hides Copy to / Move to for subtasks that already hold a counterpart (instead of confirming). Default false. */
     hide_copy_to_linked?: boolean;
+    /**
+     * `annotation_meta` key whose non-empty string value names the class an annotation gives its
+     * counterparts (Set class in) and copies (Copy to / Move to, paste), replacing the source class
+     * id/name match. No class of that name: Set class in leaves the counterpart alone; a copy falls
+     * back as when nothing matches. Annotations without it, and copies/pastes back into the source subtask,
+     * use the id/name match. Copies drop it. Default null.
+     */
+    counterpart_class_meta_key?: string | null;
+    /**
+     * `annotation_meta` key whose value is an array of `ULabelMergeOption`s: masks the annotation offers to merge
+     * into bitmasks in another subtask (context menu items, `get_merge_options`, `apply_merge_options`). Copies drop it. Default null.
+     */
+    merge_options_meta_key?: string | null;
+    /** Classes the hover confidence card lists: the top class plus up to N - 1 runner-ups with non-zero confidence. Default 1. */
+    confidence_card_classes?: number;
+    /**
+     * Callback returning extra lines for the hover confidence card, shown as plain text below the
+     * confidences. Return a string (one line), an array of strings (one line each, max 5), or null for none.
+     * Called once per hovered annotation and again after it changes; treat `annotation` as read-only.
+     * Must be synchronous. Errors are logged and show no extra text. Default null.
+     */
+    hover_card_text?: ((annotation: ULabelAnnotation, subtask_key: string) => string | string[] | null) | null;
+    /** Corner of the image holding the whole-image/global annotation chips. Default "top-right". */
+    nonspatial_panel_position?: "top-left" | "top-right" | "bottom-left" | "bottom-right";
+    nonspatial_notes?: boolean;
+    nonspatial_panel_current_subtask_only?: boolean;
     /** Fired after a subtask's active class changes, from any writer (API, toolbox click, class keybind). */
     on_active_class_change?: (subtask_key: string, class_id: number) => void;
     /** Fired after the current subtask changes, from any writer (API, tab click, switch keybind). */
@@ -418,8 +509,10 @@ export type ULabelConstructorArgs = {
     on_focus_edited_change?: (subtask_key: string, enabled: boolean) => void;
     /** Fired after a subtask's `focus_deprecated` flag changes, from any writer (API, toggle keybind, annotation list checkbox). */
     on_focus_deprecated_change?: (subtask_key: string, enabled: boolean) => void;
-    /** Fired after a subtask's isolated annotation changes (`null` when cleared), from any writer (API, list button, Escape). */
-    on_isolate_change?: (subtask_key: string, annotation_id: string | null) => void;
+    /** Fired with the isolated ids after a subtask's isolation changes (`null` when cleared), from any writer (API, list button, context menu, Escape). */
+    on_isolate_change?: (subtask_key: string, annotation_ids: string[] | null) => void;
+    /** Fired with the selected ids (in annotation order) after a subtask's selection changes, from any writer (API, Ctrl+click, Ctrl+A, Escape, pruning). */
+    on_selection_change?: (subtask_key: string, annotation_ids: string[]) => void;
     /** Fired when an undo/redo from a read-only subtask does nothing because the writable subtask's top action was triggered elsewhere. */
     on_undo_redo_blocked?: (kind: "undo" | "redo", subtask_key: string, from_subtask_key: string, origin_subtask_key: string | null) => void;
     /** Fired once per recorded, undone, or redone action that changes committed annotation state. Not fired by `set_annotations`/`set_annotations_batch`/`resume_from`. */
@@ -439,10 +532,14 @@ export class ULabel {
         // This exists in a few other spots that are technically
         // just mouse events as well
         last_move: JQuery.TriggeredEvent;
+        /** Client point of a selection click while the hover outline is held off. */
+        hover_suppressed_at: [number, number] | null;
         current_frame: number;
         // Global annotation state
         current_subtask: string;
         undo_redo_from_subtask: string | null;
+        /** Set while a bulk operation records its actions, see `run_action_batch`. */
+        action_batch_id: string | null;
         last_brush_stroke: [number, number];
         line_size: number;
         anno_scaling_mode: AnnoScalingMode;
@@ -459,7 +556,9 @@ export class ULabel {
         /** Annotation the right-click context menu is open for, if any. */
         context_menu_annid: string | null;
         /** Last copied/cut annotation envelope, see `copy_annotation_to_clipboard`. */
-        clipboard: ULabelClipboardEnvelope | null;
+        clipboard: ULabelClipboardEnvelope | ULabelMultiClipboardEnvelope | null;
+        /** Last `hover_card_text` result, reused while the same annotation stays hovered. */
+        hover_card_text_cache: { annotation: ULabelAnnotation; subtask_key: string; lines: string[] } | null;
     };
 
     config: Configuration;
@@ -468,7 +567,7 @@ export class ULabel {
         active_key: string | null;
         release_button: number | null;
     } & Record<
-        "annotation" | "brush" | "edit" | "pan" | "zoom" | "move" | "right",
+        "annotation" | "brush" | "edit" | "pan" | "zoom" | "move" | "right" | "select_box",
         {
             mouse_start: [number, number] | null;
             offset_start: [number, number] | null;
@@ -589,8 +688,57 @@ export class ULabel {
      * was accepted (unknown ids, and deprecated ids outside deprecated focus, are rejected).
      */
     public isolate_annotation(annotation_id: string | null, subtask_key?: string | null, redraw?: boolean): boolean;
-    /** The isolated annotation id in a subtask, if any. */
-    public get_isolated_annotation_id(subtask_key?: string | null): string | null;
+    /**
+     * Isolate several annotations in a subtask, like `isolate_annotation`;
+     * `null` or `[]` clears. Rejected as a whole if any id would be rejected.
+     */
+    public isolate_annotations(annotation_ids: string[] | null, subtask_key?: string | null, redraw?: boolean): boolean;
+    /** The isolated annotation ids in a subtask (empty when nothing is isolated). */
+    public get_isolated_annotation_ids(subtask_key?: string | null): string[];
+    /**
+     * Change a subtask's selection, the target of bulk actions. Ids that can't
+     * be selected (unknown, deprecated, dimmed or isolated out, non-spatial,
+     * 3D, in progress) are ignored. View-only state (not recorded, does not
+     * mark edited). Returns the selected ids afterwards.
+     */
+    public select_annotations(
+        annotation_ids: string[],
+        how?: "replace" | "add" | "remove" | "toggle",
+        subtask_key?: string | null,
+    ): string[];
+    /** Select every selectable annotation in a subtask. Returns the selected ids. */
+    public select_all_annotations(subtask_key?: string | null): string[];
+    /** Empty a subtask's selection. */
+    public clear_selection(subtask_key?: string | null): void;
+    /** The selected annotation ids in a subtask, in annotation order. */
+    public get_selected_annotation_ids(subtask_key?: string | null): string[];
+    /** @internal Drop selected ids that are no longer selectable; defaults to every subtask. */
+    public refresh_selection(subtask_key?: string | null): void;
+    /** @internal Abandon an in-progress Ctrl+drag selection box, restoring the prior selection. */
+    public cancel_select_box(): boolean;
+    /** @internal A bitmask annotation's decoded mask (cached). */
+    public get_bitmask(annotation_object: ULabelAnnotation): ULabelMask;
+    /** Delete the current subtask's selected annotations as one undo step. Returns whether anything was deleted. */
+    public delete_selected_annotations(): boolean;
+    /**
+     * Copy (or move, with `cut`) several annotations into another subtask at the same coordinates, as one undo step.
+     * Annotations the target can't take are skipped. With `choose_class`, one class pie opens on the copies
+     * whose source class has no counterpart in the target. Returns the ids of the copies.
+     */
+    public copy_annotations_to_subtask(
+        annotation_ids: string[],
+        source_key: string,
+        target_key: string,
+        cut?: boolean,
+        choose_class?: boolean,
+    ): string[];
+    /**
+     * Run `fn` as one bulk operation: its recorded actions share a `batch_id` and undo/redo as one step.
+     * Nested calls join the outer batch.
+     */
+    public run_action_batch<T>(fn: () => T): T;
+    /** @internal Centre of the union of the annotations' containing boxes, or null when none has one. */
+    public _get_annotations_center(annotation_ids: string[], subtask_key: string): [number, number] | null;
     /**
      * Set a subtask's layer opacity. Also writes `inactive_opacity` so the value
      * survives a subtask switch.
@@ -648,6 +796,10 @@ export class ULabel {
     ): void;
     public redraw_multiple_spatial_annotations(annotation_ids: string[], subtask?: string, offset?: Offset): void;
     public clear_nonspatial_annotation(annotation_id: string): void;
+    /** Collapse or expand the whole-image/global annotation chip panel. Persists in local storage. */
+    public set_nonspatial_panel_collapsed(collapsed: boolean): void;
+    /** Show only the current subtask's whole-image/global chips, or every subtask's. Persists in local storage. */
+    public set_nonspatial_panel_current_subtask_only(current_only: boolean): void;
     public show_annotation_mode(
         target_jq?: JQuery<HTMLElement> | null, // TODO (joshua-dean): validate this type
     ): void;
@@ -660,7 +812,7 @@ export class ULabel {
         offset?: Offset,
     ): void;
     public update_filter_distance(
-        annotation_id: string,
+        annotation_id: string | null,
         redraw_update_items?: boolean,
         force_filter_all?: boolean,
         offset?: Offset,
@@ -763,17 +915,24 @@ export class ULabel {
     public can_paste_into_subtask(annotation: ULabelAnnotation | object, subtask_key: string): boolean;
     /** Keys of the other subtasks `annotation` can be copied into. */
     public get_copy_target_subtask_keys(annotation: ULabelAnnotation | object, source_key?: string | null): string[];
-    /** Compatible target class matching the source class by id, else by `source_class_name`; null when none. */
-    public match_paste_class_id(annotation: ULabelAnnotation | object, target_key: string, source_class_name?: string | null): number | null;
+    /**
+     * Compatible target class matching the source class by id, else by `source_class_name`; null when none.
+     * `use_meta_override` false ignores `counterpart_class_meta_key` (a paste back into the source subtask). Default true.
+     */
+    public match_paste_class_id(
+        annotation: ULabelAnnotation | object, target_key: string, source_class_name?: string | null, use_meta_override?: boolean,
+    ): number | null;
     /** Matched source class (id, then name), else the target's active class, else the first compatible class. */
-    public resolve_paste_class_id(annotation: ULabelAnnotation | object, target_key: string, source_class_name?: string | null): number | null;
+    public resolve_paste_class_id(
+        annotation: ULabelAnnotation | object, target_key: string, source_class_name?: string | null, use_meta_override?: boolean,
+    ): number | null;
     /** Name of a class in a subtask, or null. */
-    public get_class_name(class_id: number, subtask_key: string): string | null;
+    public get_class_name(class_id: number | null, subtask_key: string): string | null;
     /**
      * Insert a copy of `annotation` into `target_key` with a fresh id and stamps.
      * Records a `paste_annotation` action on the target subtask unless `record` is false. Returns the new id, or null.
      * With `source_key`, the copy's `annotation_meta.copied_from` is `{ subtask_key, annotation_id }`.
-     * The `annotation_link_meta_key` entry is dropped from the copy's `annotation_meta`.
+     * The `annotation_link_meta_key` and `counterpart_class_meta_key` entries are dropped from the copy's `annotation_meta`.
      */
     public paste_annotation(
         annotation: ULabelAnnotation | object,
@@ -805,10 +964,23 @@ export class ULabel {
         class_id?: number | null,
         source_subtask_key?: string | null,
     ): string | null;
-    /** Copy (or cut) the hovered annotation to the in-memory clipboard; returns the envelope or null. */
-    public copy_annotation_to_clipboard(annotation_id?: string | null, cut?: boolean): ULabelClipboardEnvelope | null;
-    /** Paste an envelope (default: the in-memory clipboard) into the current subtask; returns the new id or null. */
-    public paste_annotation_from_clipboard(envelope?: ULabelClipboardEnvelope | null): string | null;
+    /**
+     * Copy (or cut) the selection, or else the hovered annotation (or `annotation_id`), to the in-memory clipboard;
+     * returns the envelope or null. A cut selection is deleted as one undo step.
+     */
+    public copy_annotation_to_clipboard(
+        annotation_id?: string | null,
+        cut?: boolean,
+    ): ULabelClipboardEnvelope | ULabelMultiClipboardEnvelope | null;
+    /** Copy (or cut, as one undo step) annotations of the current subtask to the in-memory clipboard as one multi envelope. */
+    public copy_annotations_to_clipboard(annotation_ids: string[], cut?: boolean): ULabelMultiClipboardEnvelope | null;
+    /**
+     * Paste an envelope (default: the in-memory clipboard) into the current subtask; returns the new id
+     * (the new ids for a multi envelope, pasted as one undo step) or null.
+     */
+    public paste_annotation_from_clipboard(
+        envelope?: ULabelClipboardEnvelope | ULabelMultiClipboardEnvelope | null,
+    ): string | string[] | null;
     /** Id of an annotation in `target_key` pasted from `annotation_id` in `source_key` and not human-deleted, or null. */
     public find_pasted_copy(annotation_id: string, source_key: string, target_key: string): string | null;
     /** Live spatial annotations in `target_key` linked to the source by `copied_from` (either way) or a shared `annotation_link_meta_key` value. */
@@ -817,10 +989,49 @@ export class ULabel {
      * Delete the counterparts from a writable `target_key`, or with `erase` (default: source is a bitmask)
      * subtract a bitmask source from its bitmask counterparts.
      * One `delete_counterparts` action on the target's stream. Returns the changed ids.
-     * With `config.paste_switch_to_target`, switches to the target when anything changed.
+     * With `config.paste_switch_to_target`, switches to the target when anything changed (unless `switch_to_target` is false).
      */
-    public delete_counterparts(annotation_id: string, source_key: string, target_key: string, erase?: boolean | null): string[];
-    /** Whether a context-menu copy/move/delete-from makes the target the current subtask. */
+    public delete_counterparts(
+        annotation_id: string,
+        source_key: string,
+        target_key: string,
+        erase?: boolean | null,
+        switch_to_target?: boolean,
+    ): string[];
+    /**
+     * Counterparts in `target_key` that can take the source's class (by id, else by name)
+     * and don't already have it, mapped to the class id each would take.
+     */
+    public get_counterpart_class_changes(annotation_id: string, source_key: string, target_key: string): Record<string, number>;
+    /**
+     * Set the counterparts in a writable `target_key` to the source's class (see `get_counterpart_class_changes`).
+     * One `set_counterparts_class` action on the target's stream. Returns the changed ids.
+     * With `config.paste_switch_to_target`, switches to the target when anything changed (unless `switch_to_target` is false).
+     */
+    public set_counterparts_class(annotation_id: string, source_key: string, target_key: string, switch_to_target?: boolean): string[];
+    /**
+     * The merge options (see `merge_options_meta_key`) an annotation offers that can apply now: the target subtask
+     * is another writable subtask and every target names a live bitmask there (with no targets, the subtask can
+     * take the annotation as a bitmask copy). `duplicate_of` marks options that repeat an earlier one.
+     */
+    public get_merge_options(annotation_id: string, source_key?: string | null): ULabelMergeOptionInfo[];
+    /**
+     * Apply merge options as one undo step per target subtask, each one `apply_merge_option` action on its target subtask's stream:
+     * the option's mask and every target join into the first target, and the other targets are deleted.
+     * An option with no targets adds the mask as a new object (a `paste_annotation`, class and `copied_from` as Copy to gives them).
+     * `overlap` resolves the mask's overlap with other bitmasks there: "none" (default) leaves it,
+     * "exclude" drops those pixels from the mask, "overwrite" carves them out of the other bitmasks.
+     * A repeated option (same id, or the same target subtask, source frame, resolved targets, new-object class and mask) applies once, and a target merged away earlier in the call is replaced by its survivor.
+     * With `config.paste_switch_to_target`, switches to the target when anything changed (unless `switch_to_target` is false).
+     * Returns the changed ids.
+     */
+    public apply_merge_options(
+        merges: ULabelMergeRequest[],
+        overlap?: BrushOverlapMode,
+        source_key?: string | null,
+        switch_to_target?: boolean,
+    ): string[];
+    /** Whether a context-menu copy/move/delete-from/set-class-in makes the target the current subtask. */
     public set_paste_switch_to_target(enabled: boolean): void;
     public get_paste_switch_to_target(): boolean;
     public start_complex_polygon(annotation_id?: string): void;
@@ -860,6 +1071,8 @@ export class ULabel {
     public paste_annotation__undo(annotation_id: string): void;
     public move_annotation__undo(annotation_id: string, undo_payload: object): void;
     public delete_counterparts__undo(undo_payload: object): void;
+    public set_counterparts_class__undo(undo_payload: object): void;
+    public apply_merge_option__undo(undo_payload: object): void;
     public create_nonspatial_annotation__undo(annotation_id: string): void;
     public start_complex_polygon__undo(annotation_id: string): void;
     public merge_polygon_complex_layer__undo(annotation_id: string, undo_payload: object): void;
@@ -884,6 +1097,8 @@ export class ULabel {
     public paste_annotation__redo(annotation_id: string, redo_payload: object): void;
     public move_annotation__redo(annotation_id: string, redo_payload: object): void;
     public delete_counterparts__redo(annotation_id: string, redo_payload: object): void;
+    public set_counterparts_class__redo(annotation_id: string, redo_payload: object): void;
+    public apply_merge_option__redo(annotation_id: string, redo_payload: object): void;
     public finish_modify_annotation__redo(annotation_id: string, redo_payload: object): void;
 
     // Mouse event handlers
@@ -902,6 +1117,10 @@ export class ULabel {
     public drag_rezoom(mouse_event: JQuery.TriggeredEvent): void;
 
     // "Mouse event interpreters"
+    /** @internal Page coordinates of the annbox's content origin, where the image starts. */
+    public get_annbox_content_origin(): { left: number; top: number };
+    /** @internal Ratio of the displayed image width to its pixel width. */
+    public get_empirical_scale(): number;
     public get_global_mouse_x(mouse_event: JQuery.TriggeredEvent): number;
     public get_global_mouse_y(mouse_event: JQuery.TriggeredEvent): number;
 
@@ -918,6 +1137,10 @@ export class ULabel {
     public hide_global_edit_suggestion(): void;
     public hide_edit_suggestion(): void;
     public hide_and_clear_action_candidates(): void;
+    /** @internal Hide the hover outline after a selection click until the mouse moves. */
+    public suppress_hover_until_move(mouse_event: JQuery.TriggeredEvent | MouseEvent): void;
+    /** @internal End hover suppression once the mouse is past the click tolerance; true if it ended. */
+    public release_hover_suppression(mouse_event: JQuery.TriggeredEvent | MouseEvent): boolean;
 
     // Edit utils
     public get_with_access_string(
@@ -955,6 +1178,12 @@ export class ULabel {
             dist_prop: number;
         },
     ): void;
+    /** Show `name` in the centre of the current subtask's class pie (`front` for the nonspatial pie). */
+    public set_id_dialog_class_name(name: string, front?: boolean): void;
+    /** Lines from `config.hover_card_text` for an annotation, cached until the hovered annotation changes. */
+    public get_hover_card_text_lines(annotation: ULabelAnnotation, subtask_key: string): string[];
+    /** Drop the cached `hover_card_text` result so the next hover calls the callback again. */
+    public clear_hover_card_text_cache(): void;
     public handle_id_dialog_click(
         mouse_event: JQuery.TriggeredEvent,
         annotation_id?: string,
@@ -965,6 +1194,8 @@ export class ULabel {
         gby: number,
         active_ann: string, // annotation id
         nonspatial?: boolean,
+        // Further annotations a pick also applies to (each that can take the class), as one undo step
+        batch_ids?: string[],
     ): void;
     public hide_id_dialog(): void;
 
@@ -973,6 +1204,22 @@ export class ULabel {
         annotation_id: string,
         subtask?: string, // SUBTASK KEY
     ): string;
+    /** @internal */
+    public destroy_annotation_context(annotation_id: string, subtask?: string | null): void;
+    /** @internal Unique id for a new annotation. */
+    public make_new_annotation_id(): string;
+    /** @internal Shift a bitmask annotation's mask by (dx, dy) image pixels. */
+    public translate_bitmask(annotation_object: ULabelAnnotation, dx: number, dy: number): void;
+    /** @internal Forget every recorded action about an annotation that no longer exists in a subtask. */
+    public remove_recorded_events_for_annotation(annotation_id: string, subtask_key?: string | null): void;
+    /** @internal Replace a bitmask annotation's cached mask from an RLE payload (empty when null). */
+    public set_bitmask_from_rle(annotation_object: ULabelAnnotation, rle: ULabelMaskPayload | null): void;
+    /** @internal Recompute a bitmask annotation's containing box from its mask. */
+    public rebuild_bitmask_containing_box(annotation_object: ULabelAnnotation): void;
+    /** @internal Drop an annotation from a subtask's isolation when it was deprecated outside delete_annotation. */
+    public release_isolation_if_deprecated(annotation_id: string, subtask_key?: string | null): void;
+    /** @internal Drop an annotation from a subtask's isolation; the last one leaving shows all again. */
+    public release_isolated_annotation(annotation_id: string, subtask_key?: string | null, redraw?: boolean): void;
 }
 
 declare global {

@@ -7,7 +7,7 @@ This should eventually be replaced with a more comprehensive approach to documen
 - `ctrl+z` or `cmd+z`: Undo
 - `ctrl+shift+z` or `cmd+shift+z`: Redo
 
-In a read-only subtask, undo and redo act on the only writable subtask, if there is exactly one, and only when the action on top of its undo (or redo) history was triggered from that read-only subtask (such as **Copy to** or **Delete from**); otherwise they do nothing. They run in place, or after switching to the writable subtask when [`paste_switch_to_target`](#paste_switch_to_target) is set. Each action records the subtask it was triggered from as `origin_subtask_key`; a redo issued from the writable subtask takes it over.
+In a read-only subtask, undo and redo act on the only writable subtask, if there is exactly one, and only when the action on top of its undo (or redo) history was triggered from that read-only subtask (such as **Copy to** or **Delete annotations from**); otherwise they do nothing. They run in place, or after switching to the writable subtask when [`paste_switch_to_target`](#paste_switch_to_target) is set. Each action records the subtask it was triggered from as `origin_subtask_key`; a redo issued from the writable subtask takes it over.
 - `scroll`: Zoom -- up for in, down for out
 - `ctrl+scroll` or `shift+scroll` or `cmd+scroll`: Change frame -- down for next, up for previous
 - `scrollclick+drag`: Pan
@@ -17,9 +17,22 @@ In a read-only subtask, undo and redo act on the only writable subtask, if there
 - Press `Escape` to exit brush/erase mode.
 - Press `Tab` to set the zoom to focus on the next annotation
 - Press `Shift+Tab` to set the zoom to focus on the previous annotation
-- Right-click a hovered annotation (or its entry in the `AnnotationList` toolbox item) to open a context menu with `Change class`, `Copy to`, `Move to`, `Delete`, `Isolate` / `Show all`, and `Details`. `Change class` opens the class pie for that annotation; `Copy to` / `Move to` clone the annotation into another subtask at the same image coordinates (see [`copy_annotation`](#copy_annotationannotation_id-target_subtask_key-class_id-source_subtask_key)) -- a single eligible subtask is named on the item, several open a list to pick from, and `Move to` also deletes the source (one undoable action on the source subtask that also removes the copy and the target's history about it). Both also arm `ctrl+v` with the annotation, and when the target already has a counterpart of it (see [`find_counterparts`](#find_counterpartsannotation_id-source_key-target_key)) a confirm dialog asks before copying again. `Delete from` appears for every other writable subtask holding counterparts and deletes them there, reading `Delete <n> from <subtask>` (or `<subtask> (<n>)` in the list) when there is more than one; a bitmask also offers `Erase from`, which only subtracts its mask (see [`delete_counterparts`](#delete_counterpartsannotation_id-source_key-target_key-erase)). The view stays on the source subtask unless the class pie opens or [`paste_switch_to_target`](#paste_switch_to_target) is on; `Isolate` hides every other annotation in the subtask (see [`isolate_annotation`](#isolate_annotationannotation_id-subtask_key-redraw)) and reads `Show all` while that annotation is isolated; `Details` lists its id, class, spatial type, last editor/edit time, what deprecated it (deprecated annotations only), and `annotation_meta` entries. Read-only subtasks only offer `Copy to`, `Delete from` / `Erase from`, `Isolate`, and `Details`. A deprecated annotation (hoverable only under deprecated focus, see **Show Deprecated** in the `AnnotationList` toolbox item) offers `Restore`, `Isolate` / `Show all`, and `Details`; `Restore` appears only for annotations deleted by a human and nothing else, on writable subtasks, and not for a bitmask erased to nothing (see [`restore_annotation`](#restore_annotationannotation_id)). Press `Escape` or click anywhere to close it. A right-click while drawing a polyline still finishes the polyline and opens no menu.
+- Right-click a hovered annotation (or its entry in the `AnnotationList` toolbox item) to open a context menu with `Change class`, `Copy to`, `Move to`, `Delete`, `Isolate` / `Show all`, and `Details`. `Change class` opens the class pie for that annotation; `Copy to` / `Move to` clone the annotation into another subtask at the same image coordinates (see [`copy_annotation`](#copy_annotationannotation_id-target_subtask_key-class_id-source_subtask_key)) -- a single eligible subtask is named on the item, several open a list to pick from, and `Move to` also deletes the source (one undoable action on the source subtask that also removes the copy and the target's history about it). Both also arm `ctrl+v` with the annotation, and when the target already has a counterpart of it (see [`find_counterparts`](#find_counterpartsannotation_id-source_key-target_key)) a confirm dialog asks before copying again. `Delete annotation from <subtask>` appears for every other writable subtask holding counterparts and deletes them there, reading `Delete <n> annotations from <subtask>` (or `Delete annotations from?` listing `<subtask> (<n>)` when several subtasks qualify) when there is more than one; a bitmask also offers `Erase pixels from <subtask>`, which only subtracts its mask from the linked bitmasks and keeps the rest of each. Both items have a tooltip saying how many linked annotations they delete or trim (see [`delete_counterparts`](#delete_counterpartsannotation_id-source_key-target_key-erase)). `Set class in` appears for every other writable subtask holding counterparts that can take the annotation's class (matched by id, else by name) and don't already have it, and sets them to it (see [`set_counterparts_class`](#set_counterparts_classannotation_id-source_key-target_key)). An annotation carrying merge options under [`merge_options_meta_key`](#merge_options_meta_key) shows one item per option that can apply (an option doing the same as an earlier one, see `duplicate_of` in [`get_merge_options`](#get_merge_optionsannotation_id-source_key), is shown once), labelled by the host, with the tooltip `Adds a new object.` when it has no targets, with `(joins <n> <class> objects)` when it joins several targets (the class only when they share one); when its mask overlaps other bitmasks in the target subtask the label also lists them per class (`overlaps 2 Crop, 1 Soil`), ends in `…`, and opens `Allow overlap` / `Exclude other objects` / `Overwrite other objects`, the [overlap modes](#overlap-modes) `none` / `exclude` / `overwrite` applied to the merged pixels (see [`apply_merge_options`](#apply_merge_optionsmerges-overlap)). The view stays on the source subtask unless the class pie opens or [`paste_switch_to_target`](#paste_switch_to_target) is on; `Isolate` hides every other annotation in the subtask (see [`isolate_annotation`](#isolate_annotationannotation_id-subtask_key-redraw)) and reads `Show all` while that annotation is isolated; `Details` lists its id, class, every non-zero class confidence (highest first; only when more than one class has one), spatial type, last editor/edit time, what deprecated it (deprecated annotations only), and `annotation_meta` entries. Read-only subtasks only offer `Copy to`, `Set class in`, `Delete annotations from` / `Erase pixels from`, merge options, `Isolate`, and `Details`. A deprecated annotation (hoverable only under deprecated focus, see **Show Deprecated** in the `AnnotationList` toolbox item) offers `Restore`, `Isolate` / `Show all`, and `Details`; `Restore` appears only for annotations deleted by a human and nothing else, on writable subtasks, and not for a bitmask erased to nothing (see [`restore_annotation`](#restore_annotationannotation_id)). Press `Escape` or click anywhere to close it. A right-click while drawing a polyline still finishes the polyline and opens no menu.
 - Press `Escape` to close an open class pie or context menu.
 - `ctrl+c` / `cmd+c` copies the hovered annotation, `ctrl+x` / `cmd+x` cuts it (deletes it after copying; not in read-only subtasks), and `ctrl+v` / `cmd+v` pastes into the current subtask (see [`paste_annotation_from_clipboard`](#paste_annotation_from_clipboardenvelope)). The copy is placed on the system clipboard as JSON, so it can be pasted into another ULabel instance showing an image of the same dimensions; a paste back into the subtask it was copied from keeps its class; the first paste into another subtask keeps the coordinates, and every repeat paste into the same subtask (or any paste back into the source) is offset by a further 20 pixels. These shortcuts are not remappable and are ignored while a text field has focus.
+
+### Selection
+
+Several annotations can be selected and acted on together. The selection is per subtask and view-only: it is never recorded and doesn't mark the session edited. Selected annotations get the same white border as a hovered one (and their `AnnotationList` rows the hover highlight), and a persistent `<n> selected` indicator shows where the fly-to toast does, pushing that toast below it. Only live, visible, 2D spatial annotations can be selected (under deprecated focus, only deprecated ones instead); one that is deleted, restored or deprecated across that line, filtered out, dimmed by a focus filter, hidden by isolation, or in a hidden layer (vanished or at opacity 0) drops out of the selection.
+
+- `ctrl+click` / `cmd+click` an annotation (or its `AnnotationList` row) to add it to, or remove it from, the selection. A list row ctrl+click doesn't fly to the annotation.
+- `ctrl+drag` / `cmd+drag` on the image draws a selection box: every selectable annotation on the current frame that the box touches is added to the selection, highlighted live while dragging. Hold `shift` as well when starting the drag (`ctrl+shift+drag`) to deselect what the box touches instead; that box is drawn red, and `ctrl+shift+click` deselects a single annotation. `Escape` mid-drag cancels the box and restores the selection it started from. [`on_selection_change`](#on_selection_change) fires once, on release. (Use `scrollclick+drag` to pan.)
+- `ctrl+a` / `cmd+a` selects every selectable annotation in the current subtask.
+- `Escape` clears the selection when no class pie or context menu is open (it closes those first) and nothing is being drawn. Right-clicking an annotation that isn't selected also clears it, and the menu acts on that annotation only.
+- While anything is selected, `ctrl+c` / `ctrl+x` copy / cut the whole selection, and `ctrl+v` pastes all of it (see [`copy_annotations_to_clipboard`](#copy_annotations_to_clipboardannotation_ids-cut)). The [`delete_annotation_keybind`](#delete_annotation_keybind) deletes the selection instead of the hovered annotation.
+- Right-clicking a selected annotation, when more than one is selected, opens a bulk menu: `Change class of <n>` (one class pie, at the centre of the selection, listing the clicked annotation's classes; the pick applies to every selected annotation that can take it), `Copy <n> to` / `Move <n> to` (per target subtask, the selected annotations it can take; see [`copy_annotations_to_subtask`](#copy_annotations_to_subtaskannotation_ids-source_key-target_key-cut-choose_class)), `Set class in` / `Erase pixels from` / `Delete annotations from` (per other writable subtask, as for a single annotation but over every selected annotation's counterparts; `Delete <n> annotations from` counts the distinct counterparts), merge options (one item per label and target subtask, `<label> in <subtask>` when a label has several, applying each selected annotation's first option with that label there, each distinct option once, all in one batch; an item whose every selected annotation's option does the same as under an earlier item into that subtask shows once, under the first label; `<label> (<n> merges)`, or `<label> (<n> of <m> merges)` when only <n> of the <m> selected have such an option, with a tooltip saying which apply and how many new objects it adds), `Delete <n>`, `Isolate <n>` (hides every unselected annotation; reads `Show all` while exactly the selection is isolated, see [`isolate_annotations`](#isolate_annotationsannotation_ids-subtask_key-redraw)), and `Clear selection`. Read-only subtasks offer `Copy <n> to`, `Set class in` / `Erase pixels from` / `Delete annotations from`, merge options, `Isolate <n>`, and `Clear selection`. Under deprecated focus the selection holds deprecated annotations and the menu offers `Restore <n>` (the selected annotations [`restore_annotation`](#restore_annotationannotation_id) would accept; hidden when none), `Isolate <n>`, and `Clear selection`. The view stays on the source subtask after `Set class in` / `Erase pixels from` / `Delete annotations from` unless [`paste_switch_to_target`](#paste_switch_to_target) is on.
+
+Each bulk action is one step in the undo history: a single undo (or redo) reverts (or repeats) all of it. Copies into another subtask, `Set class in` / `Erase pixels from` / `Delete annotations from`, and merges are undone from that subtask; moves, deletes, restores, and class changes from the source subtask.
 
 ## ULabel Constructor
 
@@ -90,6 +103,13 @@ class ULabel({
     paste_switch_to_target: boolean,
     annotation_link_meta_key: string | null,
     hide_copy_to_linked: boolean,
+    counterpart_class_meta_key: string | null,
+    merge_options_meta_key: string | null,
+    confidence_card_classes: number,
+    hover_card_text: ((annotation: ULabelAnnotation, subtask_key: string) => string | string[] | null) | null,
+    nonspatial_panel_position: "top-right" | "top-left" | "bottom-right" | "bottom-left",
+    nonspatial_notes: boolean,
+    nonspatial_panel_current_subtask_only: boolean,
     set_brush_overlap_none_keybind: string,
     set_brush_overlap_exclude_keybind: string,
     set_brush_overlap_overwrite_keybind: string,
@@ -114,6 +134,7 @@ class ULabel({
     on_focus_edited_change: function,
     on_focus_deprecated_change: function,
     on_isolate_change: function,
+    on_selection_change: function,
     on_undo_redo_blocked: function,
     on_annotation_change: function,
     on_annotation_change_in_progress: boolean
@@ -328,13 +349,23 @@ Every annotation session requires at least one subtask. Each subtask has its own
         "resume_from": null,
         "task_meta": null,
         "annotation_meta": null,
-        "read_only": false
+        "read_only": false,
+        "single_nonspatial_annotation": false
     }
 }
 ```
 The `"keybind"` argument allows the user to select a class for existing annotations (when hovered), for new annotations, or for annotations that are actively being drawn.
 
 With `"read_only": true`, the subtask's annotations can be viewed but not created, edited, moved, deleted, reclassified, or undone/redone by the user. Toggle it at runtime with [`set_subtask_read_only`](#set_subtask_read_onlysubtask_key-read_only).
+
+#### Subtask locks
+
+Two flags lock a subtask. `ULabelSubtask.is_read_only()` and `ULabelSubtask.is_edit_locked()` (also `ulabel.is_subtask_edit_locked(subtask_key?)`) are the checks every caller uses.
+
+| Lock | User input (mouse, keybinds, context menu, clipboard shortcuts) | Public API |
+|---|---|---|
+| `read_only` (`is_read_only()`) | Blocked. | Copy/move into, `delete_counterparts`, `set_counterparts_class`, merging into (`apply_merge_options`), clipboard cut, `restore_annotation`, and undo/redo are refused. `set_annotations` and other bulk loaders still write. |
+| `focus_deprecated` (part of `is_edit_locked()`) | Blocked, except Restore and undo/redo. | Not locked. |
 
 The full list of `"allowed_modes"` that are currently supported is:
 
@@ -350,6 +381,23 @@ The full list of `"allowed_modes"` that are currently supported is:
 - `"bitmask"`: A raster (per-pixel) segmentation mask, painted with the brush. See [Bitmask annotations](#bitmask-annotations).
 - `"delete_polygon"`: Allows drawing a polygon around an area, and all annotations within that area will be deleted
 - `"delete_bbox"`: Allows drawing a bounding box around an area, and all annotations within that area will be deleted
+
+#### Whole-image and global annotations
+
+Whole-image and global annotations are shown as chips in a small "Image labels" panel over the image (see [`nonspatial_panel_position`](#nonspatial_panel_position)), grouped by subtask. Each chip shows the annotation's top class (highest confidence), its confidence when below `1`, and its note.
+
+- Hovering a chip shows the runner-up confidences ([`confidence_card_classes`](#confidence_card_classes)) and [`hover_card_text`](#hover_card_text) lines.
+- Class focus and edit focus dim a chip, like a spatial annotation, instead of hiding it. Isolation and hidden subtasks hide it.
+- Editable subtasks get change-class and delete buttons, and `+` on the current subtask. Read-only subtasks get none, and a read-only chip with no note shows no note field. [`nonspatial_notes: false`](#nonspatial_notes) hides the note field on every chip.
+- Right-clicking a chip, or using its buttons, switches to the chip's subtask first.
+- The panel header collapses the panel; the choice is remembered in `localStorage`. See also [`set_nonspatial_panel_collapsed`](#set_nonspatial_panel_collapsedcollapsed).
+- With more than one such subtask, the header's `Show current subtask only` checkbox shows only the current subtask's chips. Its initial state is [`nonspatial_panel_current_subtask_only`](#nonspatial_panel_current_subtask_only); the user's choice is then remembered in `localStorage`. See also [`set_nonspatial_panel_current_subtask_only`](#set_nonspatial_panel_current_subtask_onlycurrent_only).
+
+**One answer per subtask.** Set `"single_nonspatial_annotation": true` on a subtask to treat its whole-image / global annotations as a single answer, like a radio classification: at most one live whole-image annotation per frame, or one global annotation, which covers every frame. Spatial annotations in the subtask are not limited.
+
+- While the answer is given, `+` is hidden and `create_nonspatial_annotation()` adds nothing. Change the answer with the chip's change-class button, or delete it to free the slot.
+- Restore (`can_restore_annotation` / `restore_annotation`) is refused while another live answer covers the same frame. Undo/redo is not limited.
+- Loaded data (`resume_from`, `set_annotations`) that already has several answers for a frame is kept as is, with a console warning; new answers are blocked until the extras are removed.
 
 #### Bitmask annotations
 
@@ -557,6 +605,7 @@ The `AnnotationList` toolbox item displays all annotations in the current subtas
 **Isolation:**
 - Each entry has an eye button that isolates that annotation: every other annotation in the subtask is hidden from the canvas and from hover, Tab, fly-to, the list, and bulk delete. The list shows only the isolated entry and a **Show all** button appears in the header.
 - Clear it with **Show all**, the active eye button, `Escape`, or programmatically with [`isolate_annotation(null)`](#isolate_annotationannotation_id-subtask_key-redraw). It also clears when the isolated annotation is deleted, when a new annotation is created, on subtask switch, and on `set_annotations()`.
+- Several annotations can be isolated together from the [selection](#selection) bulk menu (`Isolate <n>`) or with [`isolate_annotations`](#isolate_annotationsannotation_ids-subtask_key-redraw); their eye buttons all show as active, and clicking one shows all again.
 - Isolation is a view-only state: nothing is recorded in the action stream and `get_annotations()` is unaffected.
 
 This toolbox item requires no configuration and can be added to the `toolbox_order` array using `AllowedToolboxItem.AnnotationList`.
@@ -671,19 +720,65 @@ The initial [brush overlap mode](#overlap-modes) for bitmask painting: `"none"` 
 When `true`, [brush overlap resolution](#overlap-modes) also reaches undeprecated bitmask annotations in *other* subtasks: `"exclude"` clips the stroke against them, and `"overwrite"` carves them — except masks in `read_only` subtasks, which act as barriers (the stroke is clipped around them instead). Default is `false`: a stroke only interacts with masks in the active subtask.
 
 ### `allow_body_move`
-When `true` (the default), a plain left-drag that starts inside a spatial annotation's body moves that annotation. The cursor must actually be inside the shape (a polygon's fill, a bbox, a point's handle, a polyline's stroke, a bitmask's pixels) — being merely near its bounding box still starts a new annotation. A vertex edit handle under the cursor takes precedence and edits that vertex. On polygons and polylines the handle for inserting a new vertex sits at the midpoint of the hovered segment, so dragging the rest of a polyline's stroke moves it. Hold `Alt` to start a new annotation on top of an existing body instead. Delete modes and read-only subtasks are unaffected. Set to `false` to make every canvas drag start a new annotation.
+When `true` (the default), a plain left-drag that starts inside a spatial annotation's body moves that annotation. The cursor must actually be inside the shape (a polygon's fill, a bbox, a point's handle, a polyline's stroke, a bitmask's pixels) — being merely near its bounding box still starts a new annotation. A vertex edit handle under the cursor takes precedence and edits that vertex. On polygons and polylines the handle for inserting a new vertex sits at the midpoint of the hovered segment, so dragging the rest of a polyline's stroke moves it. Hold `Alt` to start a new annotation on top of an existing body instead. Holding `ctrl` / `cmd` draws a [selection box](#selection) instead, even over a handle. Delete modes and read-only subtasks are unaffected. Set to `false` to make every canvas drag start a new annotation.
 
 ### `paste_class_choice`
 When `true` (the default), a context-menu `Copy to` / `Move to` or a `ctrl+v` paste whose source class has no counterpart in the target subtask (by id, then by name) opens the class pie on the pasted annotation when several classes could take it. Set to `false` to never open the pie: the copy silently takes the target's active class (else its first compatible class). Useful when the source subtask's classes (e.g. `True Positive` / `False Negative`) can never match the target's and the host keeps the target's active class in sync with its own class picker.
 
 ### `paste_switch_to_target`
-When `true`, a context-menu `Copy to` / `Move to` / `Delete from` / `Erase from` makes the target the current subtask afterwards (firing [`on_subtask_change`](#on_subtask_change)), whether or not the class pie opens; an undo/redo from a read-only subtask likewise switches to the writable subtask it acts on. Default is `false`: the view only switches when the class pie opens on the copy. Toggle at runtime with [`set_paste_switch_to_target`](#set_paste_switch_to_targetenabled). `ctrl+v` pastes into the current subtask and is unaffected.
+When `true`, a context-menu `Copy to` / `Move to` / `Set class in` / `Delete annotations from` / `Erase pixels from` / merge option makes the target the current subtask afterwards (firing [`on_subtask_change`](#on_subtask_change)), whether or not the class pie opens; an undo/redo from a read-only subtask likewise switches to the writable subtask it acts on. Default is `false`: the view only switches when the class pie opens on the copy. Toggle at runtime with [`set_paste_switch_to_target`](#set_paste_switch_to_targetenabled). `ctrl+v` pastes into the current subtask and is unaffected.
 
 ### `annotation_link_meta_key`
 An `annotation_meta` key whose value, a string or an array of strings, links annotations across subtasks: two annotations are counterparts when they share any value (see [`find_counterparts`](#find_counterpartsannotation_id-source_key-target_key)). Every copy and paste drops this entry from the copy's `annotation_meta`, so a copy never claims its source's identity. Default is `null` (only `copied_from` links).
 
 ### `hide_copy_to_linked`
 When `true`, the context menu leaves out `Copy to` / `Move to` for every subtask that already holds a counterpart of the annotation (see [`find_counterparts`](#find_counterpartsannotation_id-source_key-target_key)), instead of asking before copying again. `ctrl+v` is unaffected. Default is `false`.
+
+### `counterpart_class_meta_key`
+An `annotation_meta` key whose value, a non-empty string, names the class an annotation passes on to other subtasks. When the source of a `Set class in` (see [`get_counterpart_class_changes`](#get_counterpart_class_changesannotation_id-source_key-target_key)), `Copy to` / `Move to`, or paste has it, the target class is the compatible class with that name, replacing the usual match on the source class's id and then name. If the target has no such class, `Set class in` leaves the counterpart alone (and doesn't appear when no counterpart would change), while a copy falls back as for any unmatched class (see [`paste_class_choice`](#paste_class_choice)). Annotations without the key use the usual match, as does a copy or paste back into the annotation's own subtask, so a duplicate keeps its class. Every copy and paste drops this entry from the copy's `annotation_meta`. Useful when the source subtask's classes (e.g. `TP` / `FP` / `FN`) never exist in the target and the host knows the right target class per annotation. Default is `null`.
+
+### `merge_options_meta_key`
+An `annotation_meta` key whose value, an array of `ULabelMergeOption`, lists host-computed ways to merge a mask into bitmasks in another subtask (e.g. growing a ground-truth object by the false-positive sliver of a prediction next to it). Default is `null` (no merge options).
+
+```javascript
+type ULabelMergeOption = {
+    id: string,            // unique per operation across the target subtask (see below)
+    label: string,         // context-menu text, e.g. "Merge into GT"
+    subtask_key: string,   // subtask holding the targets
+    mask: { counts: number[], size: [number, number] }, // COCO RLE over the full image ([height, width])
+    targets: string[],     // ids or annotation_link_meta_key values of bitmasks in subtask_key; the first survives; [] adds a new object
+}
+```
+
+Each `targets` entry matches the annotations with that id or sharing that [`annotation_link_meta_key`](#annotation_link_meta_key) value, on the same frame as the annotation carrying the option (annotations on other frames are ignored). An option with empty `targets` adds the mask as a new bitmask, the same way `Copy to` would: its class follows `Copy to`'s rules (never asking), and it is linked back to the source as a copy (`copied_from`). An option applies only when every listed entry matches at least one live bitmask (a listed target that was deleted drops the option), the target subtask is another, writable subtask, and the mask has the image's dimensions; otherwise it is not shown. An `id` identifies one merge operation into its `subtask_key`, across every annotation, not just among one annotation's options: give each distinct operation its own id (e.g. derived from the source and target ids). Reusing an id is how several annotations share one operation (e.g. two predictions offering the same combined merge); when options with the same `subtask_key` and `id` are applied together, only the first runs and the rest are skipped, even if their masks or targets differ. Within one annotation, options with a repeated `id` after the first are ignored. Give alternative options distinct labels: the selection menu groups options by label and takes each annotation's first option per label. Every copy and paste drops this entry from the copy's `annotation_meta`.
+
+### `confidence_card_classes`
+How many classes the confidence card shown on hover lists. The card always shows the annotation's top class and its confidence; values above `1` add up to `confidence_card_classes - 1` more classes below it, highest confidence first, skipping classes with a confidence of `0`. Default is `1` (top class only). The `Details` context-menu panel always lists every non-zero confidence when more than one class has one.
+
+### `hover_card_text`
+Callback that adds host-supplied lines to the confidence card shown on hover, below the class confidences. It receives the hovered annotation (the full object, including `annotation_meta`) and its subtask key, and returns a string (one line), an array of strings (one line each), or `null` for no extra text. Default is `null`.
+
+- Lines are shown as plain text, never HTML, and at most 5 are shown.
+- It is called once when an annotation becomes hovered, and again after any action or `set_annotations` changes it, not on every mouse move.
+- It must be synchronous; prefetch any data it needs. Treat `annotation` as read-only.
+- If it throws, the error is logged and the card shows no extra text.
+- The card's toolbox toggle still hides the whole card.
+
+```javascript
+hover_card_text: (annotation, subtask_key) => {
+    const pred = annotation.annotation_meta?.pred_class_name;
+    return pred ? [`Prediction: ${pred}`] : null;
+},
+```
+
+### `nonspatial_panel_position`
+Corner of the image the whole-image / global chip panel sits in: `"top-right"` (default), `"top-left"`, `"bottom-right"` or `"bottom-left"`. See [Whole-image and global annotations](#whole-image-and-global-annotations).
+
+### `nonspatial_notes`
+Whether whole-image / global chips show a note field. Default is `true`. With `false`, no chip shows one; notes an annotation already has (`text_payload`) are kept unchanged and still submitted.
+
+### `nonspatial_panel_current_subtask_only`
+Initial state of the whole-image / global panel's `Show current subtask only` checkbox. Default is `false` (every subtask's chips are shown). Once the user changes the checkbox, their choice is remembered in `localStorage` and wins over this option.
 
 ### `set_brush_overlap_none_keybind`
 Keybind to set the brush overlap mode to `none`. Default is `shift+n`.
@@ -766,7 +861,10 @@ When `true` (the default), ULabel installs a `MutationObserver` on the container
 *(subtask_key: string, enabled: boolean) => void* -- Called after a subtask's `focus_deprecated` flag actually changes, whatever the writer: `set_focus_deprecated`, the `toggle_deprecated_focus_keybind`, or the annotation list's **Show Deprecated** checkbox. Not called when the flag is already at the target value. Default is `null`.
 
 ### `on_isolate_change`
-*(subtask_key: string, annotation_id: string | null) => void* -- Called after a subtask's isolated annotation actually changes, whatever the writer: `isolate_annotation`, the list's eye button, `Show all`, `Escape`, or one of the automatic clears (deletion, creation, subtask switch, `set_annotations`). `annotation_id` is `null` when the isolation clears. Default is `null`.
+*(subtask_key: string, annotation_ids: string[] | null) => void* -- Called after a subtask's isolated annotations actually change, whatever the writer: `isolate_annotation` / `isolate_annotations`, the list's eye button, `Show all`, `Isolate <n>`, `Escape`, or one of the automatic clears (deletion, creation, subtask switch, `set_annotations`). `annotation_ids` holds the isolated ids, or is `null` when the isolation clears. **Changed in 0.34.0:** this was a single `annotation_id: string | null`; a single isolation now arrives as `[annotation_id]`. Default is `null`.
+
+### `on_selection_change`
+*(subtask_key: string, annotation_ids: string[]) => void* -- Called with the selected ids (in annotation order) after a subtask's selection actually changes, whatever the writer: [`select_annotations`](#select_annotationsannotation_ids-how-subtask_key) and the other selection methods, `ctrl+click`, `ctrl+a`, a `ctrl+drag` selection box (once, on release), `Escape`, or ids dropping out because they can no longer be selected (see [Selection](#selection)). Default is `null`.
 
 ### `on_undo_redo_blocked`
 *(kind: "undo" | "redo", subtask_key: string, from_subtask_key: string, origin_subtask_key: string | null) => void* -- Called when an undo or redo issued from read-only subtask `from_subtask_key` does nothing because the action on top of the sole writable subtask `subtask_key`'s history was triggered from `origin_subtask_key`, not from `from_subtask_key` (see [Keyboard Shortcuts](#keyboard-shortcuts)). Not called when that history is empty. Default is `null`.
@@ -922,11 +1020,27 @@ Sets the zoom to focus on the provided annotation, and switches to its subtask i
 
 ### `find_counterparts(annotation_id, source_key, target_key)`
 
-*(annotation_id: string, source_key: string, target_key: string) => string[]* -- Ids of the spatial annotations in `target_key` linked to `annotation_id` in `source_key`: copies of it, the annotation it was copied from (both via `annotation_meta.copied_from`), and annotations sharing a value under [`annotation_link_meta_key`](#annotation_link_meta_key). Human-deleted annotations are skipped; filter-hidden ones count. Empty when `source_key === target_key`. The context menu uses this for the copy confirm and for `Delete from` / `Erase from`.
+*(annotation_id: string, source_key: string, target_key: string) => string[]* -- Ids of the spatial annotations in `target_key` linked to `annotation_id` in `source_key`: copies of it, the annotation it was copied from (both via `annotation_meta.copied_from`), and annotations sharing a value under [`annotation_link_meta_key`](#annotation_link_meta_key). Links are direct only: if A in one subtask is linked to B in another and A is copied into a third subtask as C, C links to A but not to B (copies drop the link key). Human-deleted annotations are skipped; filter-hidden ones count. Empty when `source_key === target_key`. The context menu uses this for the copy confirm and for `Set class in` / `Delete annotations from` / `Erase pixels from`.
 
 ### `delete_counterparts(annotation_id, source_key, target_key, erase?)`
 
-*(annotation_id: string, source_key: string, target_key: string, erase?: boolean | null) => string[]* -- Removes the counterparts (see [`find_counterparts`](#find_counterpartsannotation_id-source_key-target_key)) from `target_key`, which must not be read-only; the source may be. With `erase` (default: whether the source is a bitmask; only a bitmask source can erase), the source mask is subtracted from its bitmask counterparts (a mask erased to nothing is deleted) and other counterparts are left alone; otherwise every counterpart is deleted. Recorded as one `delete_counterparts` action on the target subtask's stream (undo there restores every mask and deletion) and reported to [`on_annotation_change`](#on_annotation_change) with the target as `subtask_key` and the changed counterparts as `affected`. Returns the changed ids; nothing is recorded when none changed. When something changed and [`paste_switch_to_target`](#paste_switch_to_target) is on, the target becomes the current subtask.
+*(annotation_id: string, source_key: string, target_key: string, erase?: boolean | null, switch_to_target?: boolean) => string[]* -- Removes the counterparts (see [`find_counterparts`](#find_counterpartsannotation_id-source_key-target_key)) from `target_key`, which must not be read-only; the source may be. With `erase` (default: whether the source is a bitmask; only a bitmask source can erase), the source mask is subtracted from its bitmask counterparts (a mask erased to nothing is deleted) and other counterparts are left alone; otherwise every counterpart is deleted. Recorded as one `delete_counterparts` action on the target subtask's stream (undo there restores every mask and deletion) and reported to [`on_annotation_change`](#on_annotation_change) with the target as `subtask_key` and the changed counterparts as `affected`. Returns the changed ids; nothing is recorded when none changed. When something changed and [`paste_switch_to_target`](#paste_switch_to_target) is on, the target becomes the current subtask, unless `switch_to_target` (default `true`) is `false`.
+
+### `get_counterpart_class_changes(annotation_id, source_key, target_key)`
+
+*(annotation_id: string, source_key: string, target_key: string) => Record<string, number>* -- The counterparts (see [`find_counterparts`](#find_counterpartsannotation_id-source_key-target_key)) in `target_key` that can take the source annotation's class and don't already have it, each mapped to the class id it would take. The class is matched by id, else by name (the first compatible class with that name); a [`counterpart_class_meta_key`](#counterpart_class_meta_key) value on the source replaces both, matching that name only. Counterparts with no compatible match are left out. The context menu shows `Set class in` for a subtask only when this is non-empty.
+
+### `set_counterparts_class(annotation_id, source_key, target_key)`
+
+*(annotation_id: string, source_key: string, target_key: string, switch_to_target?: boolean) => string[]* -- Sets each counterpart from [`get_counterpart_class_changes`](#get_counterpart_class_changesannotation_id-source_key-target_key) to its matched class at full confidence; the rest are left alone. `target_key` must not be read-only; the source may be. Recorded as one `set_counterparts_class` action on the target subtask's stream (undo there restores every previous classification) and reported to [`on_annotation_change`](#on_annotation_change) with the target as `subtask_key` and the changed counterparts as `affected`. Returns the changed ids; nothing is recorded when none changed. When something changed and [`paste_switch_to_target`](#paste_switch_to_target) is on, the target becomes the current subtask, unless `switch_to_target` (default `true`) is `false`.
+
+### `get_merge_options(annotation_id, source_key?)`
+
+*(annotation_id: string, source_key?: string | null) => ULabelMergeOptionInfo[]* -- The options under [`merge_options_meta_key`](#merge_options_meta_key) on `annotation_id` (in `source_key`, default the current subtask) that can apply now, as `{ id, label, subtask_key, target_ids, conflict_ids, duplicate_of }`. `target_ids` are the matched bitmasks in target order, on the annotation's frame (the first survives the merge; empty when the option adds a new object); `conflict_ids` are the other live bitmasks on the survivor's frame in the target subtask whose pixels the mask overlaps (on the annotation's frame for a target-less option). `duplicate_of` is the id of an earlier option with the same target subtask, resolved targets and mask, else `null`. Empty for a deprecated or unknown annotation. The context menu shows one item per entry.
+
+### `apply_merge_options(merges, overlap?)`
+
+*(merges: { annotation_id: string, option_id: string }[], overlap?: BrushOverlapMode, source_key?: string | null, switch_to_target?: boolean) => string[]* -- Applies each annotation's merge option (see [`get_merge_options`](#get_merge_optionsannotation_id-source_key)): the option's mask and every other target are added into the first target, and the other targets are deleted. An option with no targets adds its mask as a new bitmask linked to the source, recorded as a `paste_annotation` action (after any `apply_merge_option` for overwritten conflicts). `overlap` resolves the conflicts: `"none"` (default) leaves them overlapping, `"exclude"` drops their pixels from the mask, and `"overwrite"` carves the mask out of them (a mask carved to nothing is deleted). The annotations live in `source_key` (default the current subtask), which may be read-only. A repeated option (same `option_id`, or the same target subtask, source frame, resolved targets, new-object class and mask) applies once, so the same target-less mask from sources on other frames or of other classes still adds one object each, and a later merge whose target was joined into another goes to that survivor. Each merge is recorded as one `apply_merge_option` action on its target subtask's stream (undo there restores every mask and deletion), all as one undo step per target subtask (merges into several subtasks need an undo in each), and reported to [`on_annotation_change`](#on_annotation_change) with the target as `subtask_key` and the changed annotations as `affected`. Options that can't apply are skipped with a warning. Returns the changed ids, including added ones. When something changed and [`paste_switch_to_target`](#paste_switch_to_target) is on, the last changed subtask becomes the current one, unless `switch_to_target` (default `true`) is `false`.
 
 ### `set_paste_switch_to_target(enabled)` / `get_paste_switch_to_target()`
 
@@ -934,23 +1048,65 @@ Sets the zoom to focus on the provided annotation, and switches to its subtask i
 
 ### `copy_annotation_to_clipboard(annotation_id?, cut?)`
 
-*(annotation_id?: string | null, cut?: boolean) => ULabelClipboardEnvelope | null* -- Stores a copy of an annotation in the current subtask (default: the hovered one) on the in-memory clipboard and returns the envelope `{ ulabel_annotation: 1, copy_id, copied_at, image_width, image_height, source_subtask_key, source_class_name, annotation }`. With `cut`, the source is deleted afterwards (refused in read-only subtasks). Returns `null` for deprecated, non-spatial, or delete-mode annotations.
+*(annotation_id?: string | null, cut?: boolean) => ULabelClipboardEnvelope | ULabelMultiClipboardEnvelope | null* -- Stores a copy of an annotation in the current subtask (default: the hovered one) on the in-memory clipboard and returns the envelope `{ ulabel_annotation: 1, copy_id, copied_at, image_width, image_height, source_subtask_key, source_class_name, annotation }`. With `cut`, the source is deleted afterwards (refused in read-only subtasks). Returns `null` for deprecated, non-spatial, or delete-mode annotations. Without `annotation_id`, a non-empty [selection](#selection) is copied instead, through [`copy_annotations_to_clipboard`](#copy_annotations_to_clipboardannotation_ids-cut).
+
+### `copy_annotations_to_clipboard(annotation_ids, cut?)`
+
+*(annotation_ids: string[], cut?: boolean) => ULabelMultiClipboardEnvelope | null* -- Stores copies of several annotations in the current subtask on the in-memory clipboard and returns the envelope `{ ulabel_annotation: 2, copy_id, copied_at, image_width, image_height, source_subtask_key, annotations: [{ annotation, source_class_name }, ...] }`. Ids that can't be copied are skipped; returns `null` when none can. With `cut`, the sources are deleted afterwards as one undo step (refused in read-only subtasks).
 
 ### `paste_annotation_from_clipboard(envelope?)`
 
-*(envelope?: ULabelClipboardEnvelope | null) => string | null* -- Pastes an envelope (default: the in-memory clipboard) into the current subtask and returns the new annotation's id. When the given envelope and the in-memory clipboard hold different copies, the newer `copied_at` wins (so a menu copy whose system clipboard write failed still pastes). Refused with a warning when the envelope's image dimensions differ from the current image or when no class in the current subtask accepts the annotation. A paste back into `source_subtask_key` keeps its class. The first paste into another subtask keeps the coordinates; each repeat paste into the same subtask, and any paste back into the source, is offset by a further 20 pixels (`paste_counts`, per target subtask, tracked per `copy_id`). When the source class has no counterpart in the target (by id, then by name; the envelope's `source_class_name`) and several classes could take the annotation, the class pie opens on the pasted annotation unless [`paste_class_choice`](#paste_class_choice) is `false`. The copy's `annotation_meta.copied_from` records the envelope's `source_subtask_key` and the source annotation id.
+*(envelope?: ULabelClipboardEnvelope | ULabelMultiClipboardEnvelope | null) => string | string[] | null* -- Pastes an envelope (default: the in-memory clipboard) into the current subtask and returns the new annotation's id. When the given envelope and the in-memory clipboard hold different copies, the newer `copied_at` wins (so a menu copy whose system clipboard write failed still pastes). Refused with a warning when the envelope's image dimensions differ from the current image or when no class in the current subtask accepts the annotation. A paste back into `source_subtask_key` keeps its class. The first paste into another subtask keeps the coordinates; each repeat paste into the same subtask, and any paste back into the source, is offset by a further 20 pixels (`paste_counts`, per target subtask, tracked per `copy_id`). When the source class has no counterpart in the target (by id, then by name; the envelope's `source_class_name`) and several classes could take the annotation, the class pie opens on the pasted annotation unless [`paste_class_choice`](#paste_class_choice) is `false`. The copy's `annotation_meta.copied_from` records the envelope's `source_subtask_key` and the source annotation id.
+
+A multi envelope (`ulabel_annotation: 2`) pastes every annotation the current subtask can take, by the same rules, as one undo step, and returns the new ids (`null` when none could be pasted). The copies whose class has to be chosen share one class pie, at their centre; the pick applies to each of them.
+
+### `delete_selected_annotations()`
+
+*() => boolean* -- Deletes the current subtask's [selection](#selection) as one undo step and returns whether anything was deleted. Refused in read-only subtasks and under Show Deprecated.
+
+### `copy_annotations_to_subtask(annotation_ids, source_key, target_key, cut?, choose_class?)`
+
+*(annotation_ids: string[], source_key: string, target_key: string, cut?: boolean, choose_class?: boolean) => string[]* -- Copies several annotations into another subtask at the same image coordinates, as with [`copy_annotation`](#copy_annotationannotation_id-target_subtask_key-class_id-source_subtask_key), and returns the new ids. Annotations the target can't take are skipped. The copies are one undo step on the target subtask. With `cut` the sources are moved instead, as one undo step on the source subtask; a move is only possible from the current, writable subtask, and otherwise copies. Afterwards it switches to the target when [`paste_switch_to_target`](#paste_switch_to_target) is on. With `choose_class` (and [`paste_class_choice`](#paste_class_choice) on), the copies whose class has no counterpart in the target share one class pie.
+
+### `select_annotations(annotation_ids, how?, subtask_key?)`
+
+*(annotation_ids: string[], how?: "replace" | "add" | "remove" | "toggle", subtask_key?: string | null) => string[]* -- Changes a subtask's (default: the current one) [selection](#selection) and returns the selected ids afterwards, in annotation order. `how` defaults to `"replace"`. Ids that can't be selected (unknown, deprecated outside deprecated focus or live under it, dimmed or hidden by isolation, non-spatial, 3D, or being drawn) are ignored.
+
+### `select_all_annotations(subtask_key?)`
+
+*(subtask_key?: string | null) => string[]* -- Selects every selectable annotation in a subtask (default: the current one) and returns the selected ids.
+
+### `clear_selection(subtask_key?)`
+
+*(subtask_key?: string | null) => void* -- Empties a subtask's (default: the current one) selection.
+
+### `get_selected_annotation_ids(subtask_key?)`
+
+*(subtask_key?: string | null) => string[]* -- The selected annotation ids in a subtask (default: the current one), in annotation order.
 
 ### `set_subtask_read_only(subtask_key, read_only)`
 
 *(subtask_key: string, read_only: boolean) => void* -- Make a subtask read-only or editable without recreating ULabel. Making the current subtask read-only first completes an active mouse drag, then discards other in-progress work as `Escape` would (a complex polygon layer being started, an unfinished annotation), turns the brush off, and closes the class pie and context menu. Non-spatial rows are re-rendered with or without their controls. Zoom, isolation, class focus, active class, and the undo history are kept; user undo/redo is blocked while any subtask the action touched is read-only (from a read-only current subtask it goes to the sole writable subtask, see [Keyboard Shortcuts](#keyboard-shortcuts)). Unknown subtask keys log a warning; setting the current value does nothing. Not recorded and does not mark the session edited; the toggle itself fires no callback, but the completed drag and discarded work are recorded and reported to [`on_annotation_change`](#on_annotation_change) exactly as the mouse-up or `Escape` would be.
 
+### `set_nonspatial_panel_collapsed(collapsed)`
+
+*(collapsed: boolean) => void* -- Collapse or expand the whole-image / global chip panel, as its header toggle does. The choice is remembered in `localStorage`.
+
+### `set_nonspatial_panel_current_subtask_only(current_only)`
+
+*(current_only: boolean) => void* -- Show only the current subtask's whole-image / global chips, or every subtask's, as the panel's `Show current subtask only` checkbox does. The choice is remembered in `localStorage` and wins over [`nonspatial_panel_current_subtask_only`](#nonspatial_panel_current_subtask_only).
+
 ### `isolate_annotation(annotation_id, subtask_key?, redraw?)`
 
-*(annotation_id: string | null, subtask_key?: string | null, redraw?: boolean) => boolean* -- Isolate one annotation in a subtask (default: the current one): every other annotation is hidden from the canvas and from input until cleared by passing `null`. Returns `false` and changes nothing for an unknown subtask or an unknown annotation, or a deprecated one outside deprecated focus (turning deprecated focus off releases a deprecated isolation). View-only: not recorded, does not mark the session edited. Fires [`on_isolate_change`](#on_isolate_change) on an actual change.
+*(annotation_id: string | null, subtask_key?: string | null, redraw?: boolean) => boolean* -- Isolate one annotation in a subtask (default: the current one): every other annotation is hidden from the canvas and from input until cleared by passing `null`. Returns `false` and changes nothing for an unknown subtask or an unknown annotation, or a deprecated one outside deprecated focus (turning deprecated focus off releases a deprecated isolation). View-only: not recorded, does not mark the session edited. Fires [`on_isolate_change`](#on_isolate_change) on an actual change. Same as `isolate_annotations([annotation_id])`.
 
-### `get_isolated_annotation_id(subtask_key?)`
+### `isolate_annotations(annotation_ids, subtask_key?, redraw?)`
 
-*(subtask_key?: string | null) => string | null* -- The isolated annotation id in a subtask (default: the current one), or `null`.
+*(annotation_ids: string[] | null, subtask_key?: string | null, redraw?: boolean) => boolean* -- Isolate several annotations at once (the bulk menu's `Isolate <n>`); `null` or `[]` shows all again. Every id must pass the checks of [`isolate_annotation`](#isolate_annotationannotation_id-subtask_key-redraw), otherwise the whole request is refused. Deleting one isolated annotation (or deprecating it outside deprecated focus) only drops that id; the isolation clears when none remain.
+
+### `get_isolated_annotation_ids(subtask_key?)`
+
+*(subtask_key?: string | null) => string[]* -- The isolated annotation ids in a subtask (default: the current one), or `[]`.
 
 ### `restore_annotation(annotation_id)`
 

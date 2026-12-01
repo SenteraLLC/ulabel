@@ -1471,7 +1471,6 @@ const BBOX3_SVG = `
 `;
 
 let get_init_style = (prntid) => {
-    const NONSP_SZ = 400;
     return `
 div#${prntid} {
    display: none;
@@ -1511,221 +1510,213 @@ div#${prntid} div.annbox_cls img.image_frame {
 }
 
 
-/* Frame annotation dialog */
-div#${prntid} div.frame_annotation_dialog {
-   width: 60px;
-   overflow: hidden;
+/* Non-spatial (whole-image / global) annotation chips */
+div#${prntid} div.nonspatial_panel {
    position: absolute;
-   z-index: 80;
-   background-color: rgb(255, 255, 255);
+   z-index: 125;
+   min-width: 140px;
+   max-width: 280px;
+   padding: 4px 6px;
+   background-color: rgba(255, 255, 255, 0.92);
    border: 1px solid rgb(143, 143, 143);
-   transition: opacity 0.1s, width 0.3s, height 0.3s, min-height 0.3s;
-   opacity: 0.5;
-   top: 40px;
+   border-radius: 6px;
+   font-size: 12px;
+   color: rgb(30, 30, 30);
 }
-div#${prntid} div.frame_annotation_dialog.fad_ind__0 {
-   right: 360px;
+div#${prntid} div.nonspatial_panel * {
+   text-align: left;
 }
-div#${prntid} div.frame_annotation_dialog.fad_ind__1 {
-   right: 445px;
+div#${prntid} div.nonspatial_panel.ns_pos__top-left {
+   top: 10px;
+   left: 10px;
 }
-div#${prntid} div.frame_annotation_dialog.fad_ind__2 {
-   right: 530px;
+div#${prntid} div.nonspatial_panel.ns_pos__top-right {
+   top: 10px;
+   right: 345px;
 }
-div#${prntid} div.frame_annotation_dialog.fad_ind__3 {
-   right: 615px;
+div#${prntid} div.nonspatial_panel.ns_pos__bottom-left {
+   bottom: 25px;
+   left: 10px;
 }
-div#${prntid} div.frame_annotation_dialog div.hide_overflow_container {
-   width: 100%;
-   /* position: absolute;
-   right: 0; */
+div#${prntid} div.nonspatial_panel.ns_pos__bottom-right {
+   bottom: 25px;
+   right: 345px;
+}
+div#${prntid} div.toolbox-collapsed div.nonspatial_panel.ns_pos__top-right,
+div#${prntid} div.toolbox-collapsed div.nonspatial_panel.ns_pos__bottom-right {
+   right: 47px;
+}
+div#${prntid}.ulabel-night div.nonspatial_panel,
+div#${prntid}.ulabel-night div.nonspatial_panel div.ns_hover_card {
+   background-color: rgba(37, 37, 37, 0.92);
+   border-color: rgb(102, 102, 102);
+   color: white;
+}
+div#${prntid} div.ns_panel_header {
+   display: flex;
+   flex-wrap: wrap;
+   align-items: center;
+   gap: 4px;
+   font-size: 11px;
+   opacity: 0.8;
+}
+div#${prntid} div.ns_panel_header a.ns_panel_toggle {
+   width: 14px;
+   text-align: center;
+   text-decoration: none;
+   color: inherit;
+}
+div#${prntid} div.nonspatial_panel.ns_collapsed div.ns_panel_body,
+div#${prntid} div.nonspatial_panel.ns_collapsed label.ns_current_only {
+   display: none;
+}
+div#${prntid} div.ns_panel_header label.ns_current_only {
+   flex-basis: 100%;
+   margin: 3px 0 2px 18px;
+   display: flex;
+   align-items: center;
+   gap: 3px;
+   cursor: pointer;
+   white-space: nowrap;
+}
+div#${prntid} div.ns_panel_header label.ns_current_only input {
+   margin: 0;
+}
+div#${prntid} div.nonspatial_group {
+   position: relative;
+   margin-top: 4px;
+   padding-left: 4px;
+   border-left: 3px solid transparent;
+}
+div#${prntid} div.nonspatial_group.active {
+   border-left-color: rgb(255, 166, 0);
+}
+div#${prntid} div.ns_group_header {
+   display: flex;
+   align-items: center;
+   justify-content: space-between;
+   gap: 6px;
+   min-height: 18px;
+}
+div#${prntid} div.ns_group_header span.fad_st_name {
+   font-size: 10px;
+   font-weight: bold;
+   text-transform: uppercase;
+   overflow: hidden;
+   text-overflow: ellipsis;
+   white-space: nowrap;
+}
+div#${prntid} div.nonspatial_group a.add-glob-button,
+div#${prntid} div.ns_chip a.fad_button {
+   flex: none;
+   width: 16px;
+   height: 16px;
+   line-height: 16px;
+   border-radius: 9px;
+   border: 1px solid gray;
+   color: gray;
+   background-color: rgba(128, 128, 128, 0.2);
+   text-align: center;
+   text-decoration: none;
+   font-size: 12px;
+}
+div#${prntid} div.ns_chip a.fad_button {
+   display: flex;
+   align-items: center;
+   justify-content: center;
+}
+div#${prntid} div.nonspatial_group a.add-glob-button {
+   display: none;
+}
+div#${prntid} div.nonspatial_group.active:not(.edit_locked):not(.answer_taken) a.add-glob-button {
+   display: inline-block;
+}
+div#${prntid} div.nonspatial_group a.add-glob-button:hover,
+div#${prntid} div.ns_chip a.fad_button:hover {
+   border-color: black;
+   color: black;
+}
+div#${prntid}.ulabel-night div.nonspatial_group a.add-glob-button:hover,
+div#${prntid}.ulabel-night div.ns_chip a.fad_button:hover {
+   border-color: white;
+   color: white;
+}
+div#${prntid} div.ns_chip {
+   margin: 2px 0;
+}
+div#${prntid} div.ns_chip_main {
+   display: flex;
+   align-items: center;
+   gap: 6px;
+   padding: 2px 6px 2px 2px;
+   border-radius: 12px;
+   background-color: rgba(128, 128, 128, 0.15);
+}
+div#${prntid} div.ns_chip span.fad_type_icon {
+   flex: none;
+   display: inline-block;
+   width: 18px;
+   height: 18px;
+   border-radius: 9px;
    overflow: hidden;
 }
-div#${prntid} div.frame_annotation_dialog.active:hover, div#${prntid} div.frame_annotation_dialog.active.permopen {
-   max-width: none;
-   width: ${NONSP_SZ}px;
-   overflow: visible;
+div#${prntid} div.ns_chip span.fad_type_icon svg {
+   width: 12px;
+   height: 12px;
+   margin: 3px;
 }
-div#${prntid} div.frame_annotation_dialog.active {
-   z-index: 125;
-   opacity: 1.0;
+div#${prntid} div.ns_chip span.ns_chip_class {
+   flex: 1;
+   font-weight: bold;
+   overflow: hidden;
+   text-overflow: ellipsis;
+   white-space: nowrap;
 }
-div#${prntid}.ulabel-night div.frame_annotation_dialog {
-   background-color: rgb(37, 37, 37);
-   border: 1px solid rgb(102, 102, 102);
-   text-align: right;
+div#${prntid} div.ns_chip span.ns_chip_score {
+   font-variant-numeric: tabular-nums;
+   opacity: 0.8;
+}
+div#${prntid} div.ns_chip textarea.nonspatial_note {
+   box-sizing: border-box;
+   display: block;
+   width: 100%;
+   min-height: 20px;
+   margin-top: 2px;
+   padding: 1px 4px;
+   font-size: 11px;
+   font-family: inherit;
+   resize: vertical;
+   color: inherit;
+   background-color: transparent;
+   border: 1px solid rgba(128, 128, 128, 0.4);
+   border-radius: 4px;
+}
+div#${prntid} div.nonspatial_panel div.ns_hover_card {
+   display: none;
+   position: absolute;
+   padding: 4px 6px;
+   white-space: nowrap;
+   background-color: rgba(255, 255, 255, 0.95);
+   border: 1px solid rgb(143, 143, 143);
+   border-radius: 4px;
+   pointer-events: none;
+}
+div#${prntid} div.nonspatial_panel.ns_pos__top-left div.ns_hover_card,
+div#${prntid} div.nonspatial_panel.ns_pos__bottom-left div.ns_hover_card {
+   left: calc(100% + 6px);
+}
+div#${prntid} div.nonspatial_panel.ns_pos__top-right div.ns_hover_card,
+div#${prntid} div.nonspatial_panel.ns_pos__bottom-right div.ns_hover_card {
+   right: calc(100% + 6px);
+}
+div#${prntid} div.ns_hover_card div.ns_hover_host_text {
+   opacity: 0.8;
 }
 div.front_dialogs {
    position: absolute;
    top: 0;
    right: 0;
    z-index: -1;
-}
-div#${prntid} div.frame_annotation_dialog div.row_container {
-   position: relative;
-   width: ${NONSP_SZ}px;
-   left: ${60 - NONSP_SZ}px;
-   overflow: visible;
-   transition: left 0.3s;
-}
-div#${prntid} div.frame_annotation_dialog:hover div.row_container, div#${prntid} div.frame_annotation_dialog.active.permopen div.row_container {
-   left: 0;
-   overflow: visible;
-}
-/* ROWS */
-div#${prntid} div.frame_annotation_dialog div.fad_row {
-   width: ${NONSP_SZ}px;
-}
-div#${prntid} div.frame_annotation_dialog div.fad_row div.fad_row_inner {
-   width: ${NONSP_SZ}px;
-   text-align: right;
-}
-
-/* NAME */
-div#${prntid} div.fad_st_name {
-   font-size: 8px;
-   padding: 4px;
-   width: 52px;
-   overflow: hidden;
-   text-align: center;
-   display: inline-block;
-}
-div#${prntid}.ulabel-night div.fad_st_name {
-   color: white;
-}
-
-/* ADD BUTTON */
-div#${prntid} div.fad_st_add {
-   width: 60px;
-   height: 50px;
-   display: none;
-   position: relative;
-}
-div#${prntid} div.frame_annotation_dialog.active div.fad_st_add {
-   display: inline-block;
-}
-div#${prntid} div.frame_annotation_dialog div.fad_row.add a.add-glob-button {
-   position: absolute;
-   font-size: 20px;
-   width: 25px;
-   height: 25px;
-   border-radius: 12.5px;
-   text-decoration: none;
-   background-color: rgba(128, 128, 128, 0.198);
-   color: gray;
-   border: 1px solid gray;
-   top: 25px;
-   left: 30px;
-   transform: translateX(-50%) translateY(-50%);
-   line-height: 25px;
-   text-align: center;
-}
-/* div#${prntid} div.frame_annotation_dialog div.fad_row.add a.add-glob-button span.plus {
-   display: block;
-   text-align: center;
-   width: 25px;
-   height: 25px;
-   position: absolute;
-   top: 12.5px;
-   left: 12.5px;
-   transform: translateX(-50%) translateY(-50%);
-   color: black;
-} */
-div#${prntid} div.frame_annotation_dialog div.fad_row.add a.add-glob-button:hover {
-   border-color: black;
-   color: black;
-}
-div#${prntid}.ulabel-night div.frame_annotation_dialog div.fad_row.add a.add-glob-button:hover {
-   border-color: white;
-   color: white;
-}
-div#${prntid}.ulabel-night div.frame_annotation_dialog div.fad_row.add a.add-glob-button span.plus {
-   color: white;
-}
-div#${prntid} div.frame_annotation_dialog.active div.fad_row.add {
-   display: inline-block;
-}
-
-div#${prntid} div.frame_annotation_dialog div.fad_annotation_rows {
-   width: ${NONSP_SZ}px;
-   display: inline-block;
-}
-
-div#${prntid} div.frame_annotation_dialog div.fad_row div.fad_buttons {
-   display: inline-block;
-   vertical-align: top;
-   min-height: 60px;
-   width: ${NONSP_SZ - 60}px;
-}
-div#${prntid} div.frame_annotation_dialog div.fad_row div.fad_type_icon {
-   display: inline-block;
-   vertical-align: top;
-   height: 60px;
-   width: 60px;
-   position: relative;
-   text-align: center;
-}
-div#${prntid} div.frame_annotation_dialog div.fad_row div.fad_type_icon svg {
-   height: 50px;
-   width: 50px;
-   padding: 5px;
-}
-div#${prntid} div.frame_annotation_dialog div.fad_row div.fad_buttons div.fad_inp_container {
-   display: inline-block;
-   vertical-align: top;
-}
-div#${prntid} div.frame_annotation_dialog div.fad_row div.fad_buttons div.fad_inp_container.text {
-   width: ${NONSP_SZ - 180}px;
-   margin: 0;
-   border: none;
-   padding: none;
-}
-div#${prntid} div.frame_annotation_dialog div.fad_row div.fad_buttons div.fad_inp_container.text textarea {
-   box-sizing: border-box;
-   width: calc(100% - 2px);
-   height: 58px;
-   min-height: 58px;
-   resize: vertical;
-   background-color: rgba(0,0,0,0);
-}
-div#${prntid}.ulabel-night div.frame_annotation_dialog div.fad_row div.fad_buttons div.fad_inp_container.text textarea {
-   color: white;
-}
-div#${prntid} div.frame_annotation_dialog div.fad_row div.fad_buttons div.fad_inp_container.button {
-   width: 30px;
-   height: 30px;
-   padding: 15px;
-   padding-right: 20px;
-   padding-left: 0;
-}
-div#${prntid} div.frame_annotation_dialog div.fad_row div.fad_buttons div.fad_inp_container.button.frst {
-   padding-left: 20px;
-}
-div#${prntid} div.frame_annotation_dialog div.fad_row div.fad_buttons a.fad_button {
-   display: block;
-   width: 28px;
-   height: 28px;
-   background-color: rgba(128, 128, 128, 0.198);
-   border-radius: 14px;
-   border: 1px solid gray;
-   color: gray;
-}
-div#${prntid} div.frame_annotation_dialog div.fad_row div.fad_buttons a.fad_button:hover {
-   border-color: black;
-   color: black;
-}
-div#${prntid}.ulabel-night div.frame_annotation_dialog div.fad_row div.fad_buttons a.fad_button:hover {
-   border-color: white;
-   color: white;
-}
-div#${prntid} div.frame_annotation_dialog div.fad_row div.fad_buttons a.fad_button.reclf {
-   position: relative;
-}
-div#${prntid} div.frame_annotation_dialog div.fad_row div.fad_buttons a.fad_button.delete {
-   text-decoration: none;
-   text-align: center;
-   line-height: 28px;
-   font-size: 22px;
 }
 
 div#${prntid} div.canvasses {
@@ -1987,6 +1978,7 @@ div#${prntid} div.ulabel-context-menu {
    max-width: 320px;
    max-height: calc(100vh - 8px);
    overflow-y: auto;
+   overflow-x: hidden;
    box-sizing: border-box;
    padding: 2px 0;
    background-color: white;
@@ -2015,9 +2007,16 @@ div#${prntid} div.ulabel-context-menu-item {
 }
 div#${prntid} span.ulabel-context-menu-item-icon {
    display: inline-flex;
+   flex: 0 0 14px;
    width: 14px;
    height: 14px;
    opacity: 0.75;
+}
+div#${prntid} span.ulabel-context-menu-item-text {
+   min-width: 0;
+   text-align: left;
+   white-space: normal;
+   overflow-wrap: anywhere;
 }
 div#${prntid} span.ulabel-context-menu-item-icon svg {
    width: 100%;

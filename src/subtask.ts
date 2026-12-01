@@ -24,6 +24,8 @@ export class ULabelSubtask {
 
     public canvas_fid!: string;
     public single_class_mode!: boolean;
+    /** At most one live whole-image annotation per frame, or one global annotation (one classification answer). */
+    public single_nonspatial_annotation: boolean = false;
     public state!: {
         active_id: string;
         annotation_mode: string;
@@ -37,6 +39,8 @@ export class ULabelSubtask {
             confidence: number;
         }[];
         idd_associated_annotation: string;
+        // Further annotations a pie pick also applies to (bulk change class / paste)
+        idd_batch_ids: string[];
         idd_id: string;
         idd_id_front: string;
         idd_visible: boolean;
@@ -57,7 +61,9 @@ export class ULabelSubtask {
         // `focus_active_class` is set. Defocused annotations are still real data.
         selected_class_id: number | null;
         // When set, every other annotation in the subtask is hidden (view-only)
-        isolated_annid: string | null;
+        isolated_annids: string[] | null;
+        // Multi-selection, the target of bulk actions (see selection.ts)
+        selected_ids: Set<string>;
         defocused_opacity: number;
         // Cache of the layer opacity slider, synced by readjust_subtask_opacities
         layer_opacity: number;
@@ -93,6 +99,23 @@ export class ULabelSubtask {
         };
     }
 
+    /**
+     * Read-only subtasks refuse user edits and public API edits to user data
+     * (copy/move into, delete-from, set-class-in, restore, undo/redo).
+     * Bulk loaders such as `set_annotations` still write.
+     */
+    public is_read_only(): boolean {
+        return this.read_only === true;
+    }
+
+    /**
+     * User input may not edit the subtask: read-only, or under deprecated focus
+     * (where only Restore applies). Public API methods check `is_read_only` only.
+     */
+    public is_edit_locked(): boolean {
+        return this.is_read_only() || this.focus_deprecated === true;
+    }
+
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     public static from_json(subtask_key: string, subtask_json: Record<string, any>): ULabelSubtask {
         const ret = new ULabelSubtask(
@@ -107,6 +130,7 @@ export class ULabelSubtask {
         ret.focus_active_class = subtask_json["focus_active_class"] === true;
         ret.focus_edited = subtask_json["focus_edited"] === true;
         ret.focus_deprecated = subtask_json["focus_deprecated"] === true;
+        ret.single_nonspatial_annotation = subtask_json["single_nonspatial_annotation"] === true;
         if ("inactive_opacity" in subtask_json && typeof subtask_json["inactive_opacity"] == "number") {
             ret.inactive_opacity = Math.min(Math.max(subtask_json["inactive_opacity"], 0.0), 1.0);
         }

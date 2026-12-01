@@ -21,6 +21,7 @@ import {
 } from "../src/blobs";
 import { ULabelLoader } from "./loader";
 import { log_message, LogLevel } from "./error_logging";
+import { get_nonspatial_panel_html } from "./nonspatial";
 
 /**
  * Creates a style document, populates it with the styles in get_init_style, and appends it to the page.
@@ -86,66 +87,13 @@ function get_images_html(ulabel: ULabel): string {
     return images_html;
 }
 
-/**
- * Constructs html string for whole-image and global dialogs.
- *
- * @returns html for whole-image and global dialogs
- */
-function get_frame_annotation_dialogs(ulabel: ULabel): string {
-    let frame_annotation_dialog: string = "";
-    let tot: number = 0;
-    for (const st_key in ulabel.subtasks) {
-        if (
-            !ulabel.subtasks[st_key].allowed_modes.includes("whole-image") &&
-            !ulabel.subtasks[st_key].allowed_modes.includes("global")
-        ) {
-            continue;
-        }
-        tot += 1;
-    }
-    let ind: number = 0;
-    for (const st_key in ulabel.subtasks) {
-        if (
-            !ulabel.subtasks[st_key].allowed_modes.includes("whole-image") &&
-            !ulabel.subtasks[st_key].allowed_modes.includes("global")
-        ) {
-            continue;
-        }
-        frame_annotation_dialog += `
-            <div id="fad_st__${st_key}" class="frame_annotation_dialog fad_st__${st_key} fad_ind__${tot - ind - 1}">
-                <div class="hide_overflow_container">
-                    <div class="row_container">
-                        <div class="fad_row name">
-                            <div class="fad_row_inner">
-                                <div class="fad_st_name">${ulabel.subtasks[st_key].display_name}</div>
-                            </div>
-                        </div>
-                        <div class="fad_row add">
-                            <div class="fad_row_inner">
-                                <div class="fad_st_add">
-                                    <a class="add-glob-button" href="#">+</a>
-                                </div>
-                            </div>
-                        </div><div class="fad_annotation_rows"></div>
-                    </div>
-                </div>
-            </div>
-        `;
-        ind += 1;
-        if (ind > 4) {
-            throw new Error("At most 4 subtasks can have allow 'whole-image' or 'global' annotations.");
-        }
-    }
-    return frame_annotation_dialog;
-}
-
 export function prep_window_html(ulabel: ULabel, toolbox_item_order: unknown[] | null = null): boolean | void {
     // Bring image and annotation scaffolding in
     // TODO multi-image with spacing etc.
 
     // const tabs = ULabel.get_toolbox_tabs(ul);
     const images: string = get_images_html(ulabel);
-    const frame_annotation_dialogs: string = get_frame_annotation_dialogs(ulabel);
+    const nonspatial_panel: string = get_nonspatial_panel_html(ulabel);
 
     // const toolbox = configuration.create_toolbox();
     const toolbox: Toolbox = new Toolbox(
@@ -155,7 +103,7 @@ export function prep_window_html(ulabel: ULabel, toolbox_item_order: unknown[] |
 
     const tool_html: string = toolbox.setup_toolbox_html(
         ulabel,
-        frame_annotation_dialogs,
+        nonspatial_panel,
         images,
         ULABEL_VERSION,
     );
@@ -180,7 +128,7 @@ export function prep_window_html(ulabel: ULabel, toolbox_item_order: unknown[] |
         get_md_button("polyline", "Polyline", POLYLINE_SVG, curmd, ulabel.subtasks),
         get_md_button("contour", "Contour", CONTOUR_SVG, curmd, ulabel.subtasks),
         get_md_button("bbox3", "Bounding Cube", BBOX3_SVG, curmd, ulabel.subtasks),
-        get_md_button("whole-image", "Whole Frame", WHOLE_IMAGE_SVG, curmd, ulabel.subtasks),
+        get_md_button("whole-image", "Whole Image", WHOLE_IMAGE_SVG, curmd, ulabel.subtasks),
         get_md_button("global", "Global", GLOBAL_SVG, curmd, ulabel.subtasks),
         get_md_button("delete_polygon", "Delete", DELETE_POLYGON_SVG, curmd, ulabel.subtasks),
         get_md_button("delete_bbox", "Delete", DELETE_BBOX_SVG, curmd, ulabel.subtasks),
@@ -365,8 +313,12 @@ export function get_idd_string(
 
     const outer_radius = 0.5 * width;
 
-    // Create a centcirc div at the end and close off the div
-    dialog_html += `<div class="centcirc" style="position: absolute; top: ${outer_radius - inner_rad}px; left:${outer_radius - inner_rad}px; width: ${2 * inner_rad}px; height: ${2 * inner_rad}px; background-color: black; border-radius: ${inner_rad}px;" ></div></div>`;
+    // Create a centcirc div at the end and close off the div; it shows the hovered class's name
+    dialog_html += `<div class="centcirc" style="position: absolute; top: ${outer_radius - inner_rad}px; left:${outer_radius - inner_rad}px; width: ${2 * inner_rad}px; height: ${2 * inner_rad}px; background-color: black; border-radius: ${inner_rad}px; display: flex; align-items: center; justify-content: center; overflow: hidden;" >`;
+    // 0.8 x 0.6 of the diameter is a rectangle inscribed in the circle, so the label never crosses its edge
+    const label_width = Math.floor(1.6 * inner_rad);
+    const label_height = Math.floor(1.2 * inner_rad);
+    dialog_html += `<span class="idd-class-name" style="color: white; font-size: 11px; line-height: 1.1; text-align: center; width: ${label_width}px; max-height: ${label_height}px; overflow: hidden; overflow-wrap: normal; word-break: normal; pointer-events: none;"></span></div></div>`;
 
     return dialog_html;
 }
@@ -525,6 +477,8 @@ export function build_confidence_dialog(ulabel: ULabel) {
                 <p class="annotation-confidence-classname" style="margin: 0.4em 0.6em 0.1em; opacity: 1; font-weight: 600;"></p>
                 <p class="annotation-confidence-value" style="margin: 0.1em 0.6em 0.4em; opacity: 0.85; font-size: 0.9em;">
                 </p>
+                <div class="annotation-confidence-others" style="display: none; margin: 0 0.6em 0.4em; opacity: 0.7; font-size: 0.85em;"></div>
+                <div class="annotation-confidence-host-text" style="display: none; margin: 0 0.6em 0.4em; padding-top: 0.3em; border-top: 1px solid rgba(255, 255, 255, 0.25); opacity: 0.85; font-size: 0.85em; max-width: 16em; overflow-wrap: anywhere;"></div>
             </div>
         `);
 

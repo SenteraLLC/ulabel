@@ -12,6 +12,69 @@ All notable changes to this project will be documented here.
   - Skip returning `window.ulabel` from `wait_for_ulabel_init`;
     serializing the whole ULabel instance is slow
 
+## [0.34.0] - Dec 1st, 2026
+#### Added
+- The selection bulk menu now covers the remaining single-annotation items except `Details`, each one undo step:
+  - `Set class in <subtask>`, `Erase pixels from <subtask>` and `Delete <n> annotations from <subtask>` act on every selected annotation's counterparts (`<n>` counts distinct counterparts), and are undone from the target subtask.
+  - `Isolate <n>` / `Show all` isolates the selection.
+  - Under Show Deprecated, `Restore <n>` restores the selected annotations that can be restored.
+- Under Show Deprecated, deprecated annotations can be selected (`ctrl+click`, box select, `ctrl+a`) and live ones can't.
+- `isolate_annotations(ids, subtask_key?, redraw?)` and `get_isolated_annotation_ids(subtask_key?)`: several annotations can be isolated at once. Deleting one of them only drops that id from the isolation.
+- `delete_counterparts()` and `set_counterparts_class()` take an optional trailing `switch_to_target` (default `true`) to suppress the `paste_switch_to_target` switch.
+- Merge into another subtask ([CVML-383](https://sentera.atlassian.net/browse/CVML-383)): new `merge_options_meta_key` config option (default `null`). Under this `annotation_meta` key, an annotation can carry host-computed merge options, each with a label, a target subtask, an RLE mask and target bitmasks. The context menu shows one item per option that can apply, and the selection bulk menu shows one per label and target subtask (naming the subtask when a label has several).
+  - A merge adds the mask and every other target into the first target and deletes the rest, so touching several objects joins them (`(joins <n> Weed objects)` on the item).
+  - When the mask overlaps other bitmasks in the target subtask, the item lists them per class (`overlaps 1 Crop`), is marked `…`, and asks `Allow overlap` / `Exclude other objects` / `Overwrite other objects` (the brush overlap modes `none` / `exclude` / `overwrite`).
+  - An option with empty `targets` adds its mask as a new object, classed and linked like `Copy to`. Options doing the same thing (same subtask, resolved targets, mask, and for new objects the frame and class) show once and apply once (`duplicate_of` in `get_merge_options()`). A selection item shows once too when every selected annotation's option under it does the same as under an earlier item.
+  - The selection menu counts merges (`(3 merges)`, or `(2 of 3 merges)` when some selected annotations have no such option), with a tooltip.
+  - New `get_merge_options()` and `apply_merge_options(merges, overlap?)`, recorded as undoable `apply_merge_option` actions on the target subtask, one undo step per click. Copies drop the meta entry.
+- Whole-image and global annotations are shown as compact chips in an "Image labels" panel, grouped by subtask (see [Whole-image and global annotations](api_spec.md#whole-image-and-global-annotations)):
+  - Each chip shows the top class name and, below `1`, its confidence. Hovering it shows the runner-up confidences and `hover_card_text` lines.
+  - New `nonspatial_panel_position` config option (default `"top-right"`) and `set_nonspatial_panel_collapsed(collapsed)`. The panel collapses from its header and remembers it.
+  - New `nonspatial_notes` config option (default `true`). `false` hides the note field; existing notes are kept and submitted.
+  - A `Show current subtask only` checkbox in the panel header (with more than one such subtask) shows only the current subtask's chips. New `nonspatial_panel_current_subtask_only` config option (default `false`) sets its initial state; the user's choice is remembered. New `set_nonspatial_panel_current_subtask_only(current_only)`.
+  - New `single_nonspatial_annotation` subtask option (default `false`): one answer per subtask, i.e. at most one live whole-image annotation per frame, or one global annotation. `+`, `create_nonspatial_annotation()` and Restore are blocked while the answer is given; loaded extras are kept with a console warning.
+  - New `image-classification.html` demo.
+
+#### Changed
+- **Breaking:** `on_isolate_change(subtask_key, annotation_ids)` now receives an array of ids (or `null`) instead of a single id. A single isolation arrives as `[annotation_id]`.
+- **Breaking:** `get_isolated_annotation_id()` is removed; use `get_isolated_annotation_ids()`.
+- Context menu: `Erase from` is now `Erase pixels from` and `Delete from` is now `Delete annotation from` / `Delete <n> annotations from` (`Delete annotations from…` with several subtasks), so the two read differently. Both have a tooltip saying how many linked annotations they trim or delete.
+- Whole-image and global annotations:
+  - The colour comes from the highest-confidence class instead of the first class with any confidence, also with `allow_soft_id`.
+  - Class focus and edit focus dim them instead of hiding them. They follow isolation and hidden subtasks.
+  - Read-only subtasks no longer show `+`, and a read-only annotation with no note shows no note field.
+  - Right-clicking one opens the context menu. Right-clicking it or using its buttons switches to its subtask first.
+  - They're no longer limited to 4 subtasks, stay visible when the toolbox is collapsed, and no longer expand over the image on hover.
+  - The mode label reads `Whole Image` instead of `Whole Frame`, and global annotations get their own icon in the Annotation List.
+
+#### Fixed
+- Typing in a whole-image / global note no longer triggers ULabel keybinds (e.g. switching annotation mode or undoing an annotation). `Escape` leaves the note.
+- `set_class_color` / `set_class_colors` (and the toolbox colour picker) now recolour whole-image / global chips. The subtasks' `class_defs` colours are kept in step too.
+
+## [0.33.0] - Nov 13th, 2026
+#### Added
+- Multi-select ([CVML-358](https://sentera.atlassian.net/browse/CVML-358)): `ctrl+click` annotations (or their `AnnotationList` rows) to select several, `ctrl+a` to select all, `Escape` to clear. Selected annotations get the hover border and list highlight, and an `<n> selected` indicator shows where the fly-to toast does (the toast moves below it). After a selection click the hover border stays off until the mouse moves, so the click's result shows immediately. Only live, visible, 2D spatial annotations can be selected. The selection is view-only: never recorded, doesn't mark the session edited.
+- Box select: `ctrl+drag` / `cmd+drag` on the image adds every annotation the box touches to the selection, previewed live; `ctrl+shift+drag` deselects them instead (red box), and `ctrl+shift+click` deselects one. `Escape` mid-drag cancels it. **Behavior change:** `ctrl+drag` no longer pans; use `scrollclick+drag`.
+- Bulk actions on the selection, each one undo step: `ctrl+c` / `ctrl+x` / `ctrl+v` copy, cut and paste all of it; the delete keybind deletes it; right-clicking a selected annotation offers `Change class of <n>` (one class pie for all), `Copy <n> to` / `Move <n> to`, `Delete <n>`, and `Clear selection`. Read-only subtasks only offer `Copy <n> to`.
+- Selection API: `select_annotations(ids, how?, subtask_key?)`, `select_all_annotations()`, `clear_selection()`, `get_selected_annotation_ids()`, and the `on_selection_change` config callback. Bulk API: `copy_annotations_to_clipboard()`, `copy_annotations_to_subtask()`, `delete_selected_annotations()`, and `run_action_batch(fn)`, which makes every action recorded inside `fn` undo and redo as one step (actions get a shared `batch_id`).
+- Multi-annotation clipboard envelope (`ulabel_annotation: 2`, new `ULabelMultiClipboardEnvelope` type); `paste_annotation_from_clipboard` returns the new ids for it. Single-annotation envelopes paste as before.
+
+## [0.32.0] - Oct 23rd, 2026
+#### Added
+- **Set class in `<subtask>`** context-menu item: sets an annotation's counterparts in another writable subtask to its class (matched by id, then name). Counterparts that can't take that class, or already have it, are left alone, and the item only shows when at least one would change. New `get_counterpart_class_changes()` and `set_counterparts_class()`, recorded as one undoable `set_counterparts_class` action on the target subtask.
+- `counterpart_class_meta_key` config option (default `null`): an annotation's string value under this `annotation_meta` key names the class it gives its counterparts (Set class in) and copies (Copy to / Move to, paste), replacing the id/name match. Set class in leaves a counterpart alone when no class has that name. Copies drop the entry, and copies/pastes back into the source subtask ignore it.
+- `Details` in the context menu lists every non-zero class confidence, highest first, when more than one class has one.
+- `confidence_card_classes` config option (default `1`): the hover confidence card also lists up to N - 1 runner-up classes with non-zero confidence.
+- `hover_card_text` config callback (default `null`): returns up to 5 plain-text lines that the hover confidence card shows for an annotation. Called once per hovered annotation and again after it changes.
+- `demo/linked-subtasks.html`: demo of linked annotations across Diff, GT and read-only Predictions subtasks. `demo/index.html`: local landing page listing every demo.
+- The class pie shows the hovered class's name in its centre. Long names break only between words, and the text shrinks to fit the circle, down to 8px, then ends in "…".
+- `ULabelSubtask.is_read_only()` / `is_edit_locked()`: the single source for subtask locks. Public API methods check `is_read_only()`; user input checks `is_edit_locked()` (read-only or Show Deprecated). Documented under "Subtask locks" in `api_spec.md`, along with links being direct only.
+
+#### Fixed
+- `delete_counterparts` no longer stamps, reverts or drops history for an unrelated target annotation that happens to share the source annotation's id.
+- `copy_annotation_to_clipboard(id, true)` no longer refuses the cut under Show Deprecated; like the other API methods it is only refused in read-only subtasks. The cut shortcut is still blocked.
+- The Class Counter counted an annotation under its first class with a non-zero confidence, not its highest-confidence class. Payloads are sorted by class id on load, so annotations with runner-up scores were counted under the wrong class. It now counts the class the annotation is drawn in.
+- The hover confidence card disappeared for annotations taller than the visible area (e.g. whole-image annotations, or any box once zoomed in): with no room above or below the box it was placed off-screen. It is now pinned inside the box at the top of the visible area ([#271](https://github.com/SenteraLLC/ulabel/issues/271)).
 ## [0.31.1] - Oct 22nd, 2026
 #### Changed
 - Simplified ternary syntax into nullish coalescing in several locations

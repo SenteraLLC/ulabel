@@ -10,6 +10,7 @@ import type {
     AnnoScalingMode,
     BrushOverlapMode,
     ULabelAnnotationChange,
+    ULabelAnnotation,
 } from "../index";
 import {
     ModeSelectionToolboxItem,
@@ -147,7 +148,7 @@ export class Configuration {
     // stroke only interacts with masks in the active subtask.
     public brush_overlap_across_subtasks: boolean = false;
     // Left-dragging an annotation's body moves it; Alt forces a new draw at
-    // that spot instead (ctrl/shift already mean pan/zoom on the canvas).
+    // that spot instead (ctrl/shift already mean box select/zoom on the canvas).
     public allow_body_move: boolean = true;
     // Whether a paste whose source class has no counterpart in the target
     // (by id or name) opens the class pie; off, the target's active class wins.
@@ -156,6 +157,21 @@ export class Configuration {
     public paste_switch_to_target: boolean = false;
     // Whether the context menu hides Copy to / Move to for subtasks holding a counterpart.
     public hide_copy_to_linked: boolean = false;
+    // `annotation_meta` key whose string value names the target class for Set class in
+    // and copy/paste, replacing the source class id/name match.
+    public counterpart_class_meta_key: string | null = null;
+    // `annotation_meta` key holding merge options (see `get_merge_options`)
+    public merge_options_meta_key: string | null = null;
+    // Classes listed on the confidence card: the top class plus up to N - 1 non-zero runner-ups
+    public confidence_card_classes: number = 1;
+    // Callback returning extra plain-text lines for the confidence card; called once per hovered annotation
+    public hover_card_text: ((annotation: ULabelAnnotation, subtask_key: string) => string | string[] | null) | null = null;
+    // Corner of the image holding the whole-image/global annotation chips
+    public nonspatial_panel_position: "top-left" | "top-right" | "bottom-left" | "bottom-right" = "top-right";
+    // Whether whole-image/global chips show a note field; existing notes are kept either way
+    public nonspatial_notes: boolean = true;
+    // Initial state of the chip panel's "Show current subtask only" checkbox; the user's saved choice wins
+    public nonspatial_panel_current_subtask_only: boolean = false;
     // Configuration for the annotation task itself
     public image_data: ImageData | null = null;
     public allow_soft_id: boolean = false;
@@ -178,7 +194,9 @@ export class Configuration {
     public on_focus_active_class_change: ((subtask_key: string, enabled: boolean) => void) | null = null;
     public on_focus_edited_change: ((subtask_key: string, enabled: boolean) => void) | null = null;
     public on_focus_deprecated_change: ((subtask_key: string, enabled: boolean) => void) | null = null;
-    public on_isolate_change: ((subtask_key: string, annotation_id: string | null) => void) | null = null;
+    public on_isolate_change: ((subtask_key: string, annotation_ids: string[] | null) => void) | null = null;
+    // Fired with the selected ids (in annotation order) whenever a subtask's selection changes
+    public on_selection_change: ((subtask_key: string, annotation_ids: string[]) => void) | null = null;
     public on_undo_redo_blocked: ((kind: "undo" | "redo", subtask_key: string, from_subtask_key: string, origin_subtask_key: string | null) => void) | null = null;
     // Fired once per recorded/undone/redone action that changes committed annotation state
     public on_annotation_change: ((change: ULabelAnnotationChange) => void) | null = null;

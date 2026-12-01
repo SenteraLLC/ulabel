@@ -13,9 +13,44 @@ import { AllowedToolboxItem } from "./configuration";
 import { filter_points_distance_from_line } from "./annotation_operators";
 import { NONSPATIAL_MODES } from "./annotation";
 
+import { v4 as uuidv4 } from "uuid";
 import { log_message, LogLevel } from "./error_logging";
 
+// Actions whose `annotation_id` is a source annotation in another subtask, not
+// one in the stream that records them
+const FOREIGN_ID_ACTIONS: ULabelActionType[] = ["delete_counterparts", "set_counterparts_class", "apply_merge_option"];
+
+/**
+ * Whether an action's `annotation_id` names an annotation in its own subtask.
+ *
+ * @param action the action
+ */
+export function action_owns_annotation_id(action: { act_type: ULabelActionType }): boolean {
+    return !FOREIGN_ID_ACTIONS.includes(action.act_type);
+}
+
 // ================= Record Actions =================
+
+/**
+ * Run `fn` as one bulk operation: every action it records shares a batch
+ * id, so a single undo/redo covers them all. The selection is refreshed
+ * once at the end instead of after each action. Nested calls join the
+ * outer batch.
+ *
+ * @param ulabel ULabel instance
+ * @param fn the bulk operation
+ * @returns what `fn` returns
+ */
+export function run_action_batch<T>(ulabel: ULabel, fn: () => T): T {
+    if (ulabel.state.action_batch_id != null) return fn();
+    ulabel.state.action_batch_id = uuidv4();
+    try {
+        return fn();
+    } finally {
+        ulabel.state.action_batch_id = null;
+        ulabel.refresh_selection();
+    }
+}
 
 /**
  * Record an action in the action stream to allow undo/redo functionality.
@@ -36,7 +71,9 @@ export function record_action(
 ) {
     ulabel.set_saved(false);
     const current_subtask = ulabel.subtasks[subtask_key ?? ulabel.get_current_subtask_key()];
-    const annotation = current_subtask.annotations.access[raw_action.annotation_id!];
+    const annotation = action_owns_annotation_id(raw_action) ?
+        current_subtask.annotations.access[raw_action.annotation_id!] :
+        undefined;
 
     // After a new action, you can no longer redo old actions
     if (add_to_action_stream && !is_redo) {
@@ -63,6 +100,7 @@ export function record_action(
         prev_timestamp: prev_timestamp,
         prev_user: prev_user,
         origin_subtask_key: ulabel.state.undo_redo_from_subtask ?? ulabel.get_current_subtask_key(),
+        batch_id: ulabel.state.action_batch_id ?? undefined,
     } as ULabelAction;
 
     const affected = raw_action.affected ?? [];
@@ -113,6 +151,11 @@ export function record_action(
         !IN_PROGRESS.includes(action.act_type);
     if (!is_substep) {
         emit_annotation_change(ulabel, action, is_redo ? "redo" : "do", subtask_key ?? ulabel.get_current_subtask_key());
+    }
+    // A deleted, deprecated or reclassed (now dimmed) annotation leaves the selection;
+    // a batch refreshes once when it ends
+    if (ulabel.state.action_batch_id == null) {
+        ulabel.refresh_selection(subtask_key ?? ulabel.get_current_subtask_key());
     }
 };
 
@@ -323,6 +366,9 @@ function trigger_action_listeners(
     is_undo: boolean = false,
     is_redo: boolean = false,
 ) {
+    // The action may change the hovered annotation, so ask the host for its card text again
+    ulabel.clear_hover_card_text_cache();
+
     const action_map: Record<ULabelActionType, {
         action?: (ulabel: ULabel, action: ULabelAction) => void;
         undo?: (ulabel: ULabel, action: ULabelAction, is_undo?: boolean) => void;
@@ -432,6 +478,12 @@ function trigger_action_listeners(
             undo: on_finish_annotation_spatial_modification,
         },
         delete_counterparts: {
+            // Redraws its target subtask itself
+        },
+        set_counterparts_class: {
+            // Redraws its target subtask itself
+        },
+        apply_merge_option: {
             // Redraws its target subtask itself
         },
     };
@@ -650,7 +702,7 @@ function on_annotation_revert(
  */
 function is_blocked_by_read_only(ulabel: ULabel, action: ULabelAction): boolean {
     if (ulabel.is_current_subtask_read_only()) return true;
-    return (action.affected ?? []).some(({ subtask_key }) => ulabel.subtasks[subtask_key]?.read_only === true);
+    return (action.affected ?? []).some(({ subtask_key }) => ulabel.subtasks[subtask_key]?.is_read_only() === true);
 }
 
 /**
@@ -660,14 +712,38 @@ function is_blocked_by_read_only(ulabel: ULabel, action: ULabelAction): boolean 
  * @param is_internal_undo whether ulabel undo is triggered by an internal action
  */
 export function undo(ulabel: ULabel, is_internal_undo: boolean = false) {
+    const stream = () => ulabel.get_current_subtask().actions.stream;
+    const top = stream()[stream().length - 1];
+    if (top === undefined) return;
+    const batch_id = top.batch_id;
+    const undone: [ULabelAction, ULabelContainingBox[]][] = [];
+    let step = undo_one(ulabel, is_internal_undo);
+    while (step !== null) {
+        undone.push(step);
+        const next = stream()[stream().length - 1];
+        if (batch_id == null || next?.batch_id !== batch_id) break;
+        step = undo_one(ulabel, is_internal_undo);
+    }
+    // After the listeners, which rebuild containing boxes (e.g. for a move)
+    if (!is_internal_undo && undone.length > 0) {
+        fly_to_actions_change(ulabel, undone.map(([action]) => action), undone.flatMap(([, boxes]) => boxes));
+    }
+}
+
+/**
+ * Undo the top action of the current subtask's stream.
+ *
+ * @returns the undone action and its boxes before the undo, or null when nothing was undone
+ */
+function undo_one(ulabel: ULabel, is_internal_undo: boolean): [ULabelAction, ULabelContainingBox[]] | null {
     // Create constants for convenience
     const current_subtask = ulabel.get_current_subtask();
     const action_stream = current_subtask.actions.stream;
     const undone_stack = current_subtask.actions.undone_stack;
 
     // If the action_steam is empty, then there are no actions to undo
-    if (action_stream.length === 0) return;
-    if (!is_internal_undo && is_blocked_by_read_only(ulabel, action_stream[action_stream.length - 1])) return;
+    if (action_stream.length === 0) return null;
+    if (!is_internal_undo && is_blocked_by_read_only(ulabel, action_stream[action_stream.length - 1])) return null;
 
     ulabel.hide_id_dialog();
 
@@ -681,7 +757,7 @@ export function undo(ulabel: ULabel, is_internal_undo: boolean = false) {
         finish_action(ulabel, undo_candidate);
         // A zero-diff move drops its own begin_move on finish; there is
         // nothing left to undo
-        if (action_stream[action_stream.length - 1] !== undo_candidate) return;
+        if (action_stream[action_stream.length - 1] !== undo_candidate) return null;
         undo_candidate = action_stream.pop()!;
     }
 
@@ -694,29 +770,41 @@ export function undo(ulabel: ULabel, is_internal_undo: boolean = false) {
     // Trigger any listeners for the action
     trigger_action_listeners(ulabel, undo_candidate, true);
     emit_annotation_change(ulabel, undo_candidate, "undo", ulabel.get_current_subtask_key());
-    // After the listeners, which rebuild containing boxes (e.g. for a move)
-    if (!is_internal_undo) fly_to_action_change(ulabel, undo_candidate, boxes_before);
+    return [undo_candidate, boxes_before];
 }
 
 /**
- * Redo the last undone action.
+ * Redo the last undone action, or the whole batch it belongs to.
  *
  * @param ulabel ULabel instance
  */
 export function redo(ulabel: ULabel) {
-    // Create constants for convenience
-    const current_subtask = ulabel.get_current_subtask();
-    const undone_stack = current_subtask.actions.undone_stack;
-
-    // If the action_steam is empty, then there are no actions to redo
-    if (undone_stack.length === 0) return;
-    if (is_blocked_by_read_only(ulabel, undone_stack[undone_stack.length - 1])) return;
-
-    // Redo the action
-    const redo_candidate = undone_stack.pop()!;
-    const boxes_before = get_action_boxes(ulabel, redo_candidate);
-    redo_action(ulabel, redo_candidate);
-    fly_to_action_change(ulabel, redo_candidate, boxes_before);
+    const undone_stack = () => ulabel.get_current_subtask().actions.undone_stack;
+    const top = undone_stack()[undone_stack().length - 1];
+    if (top === undefined) return;
+    const batch_id = top.batch_id;
+    const redone: ULabelAction[] = [];
+    const boxes_before: ULabelContainingBox[] = [];
+    // Re-recorded actions rejoin the batch
+    const previous_batch_id = ulabel.state.action_batch_id;
+    ulabel.state.action_batch_id = batch_id ?? null;
+    try {
+        while (true) {
+            const stack = undone_stack();
+            // If the undone stack is empty, then there are no actions to redo
+            if (stack.length === 0) break;
+            if (is_blocked_by_read_only(ulabel, stack[stack.length - 1])) break;
+            const redo_candidate = stack.pop()!;
+            boxes_before.push(...get_action_boxes(ulabel, redo_candidate));
+            redo_action(ulabel, redo_candidate);
+            redone.push(redo_candidate);
+            const next = undone_stack()[undone_stack().length - 1];
+            if (batch_id == null || next?.batch_id !== batch_id) break;
+        }
+    } finally {
+        ulabel.state.action_batch_id = previous_batch_id;
+    }
+    if (redone.length > 0) fly_to_actions_change(ulabel, redone, boxes_before);
 }
 
 /**
@@ -726,10 +814,9 @@ export function redo(ulabel: ULabel) {
  * @param action the action
  */
 function get_action_boxes(ulabel: ULabel, action: ULabelAction): ULabelContainingBox[] {
-    // A counterpart action's own id is its source annotation, in another subtask
-    const own = action.act_type === "delete_counterparts" ?
-            [] :
-            [{ annotation_id: action.annotation_id, subtask_key: ulabel.get_current_subtask_key() }];
+    const own = action_owns_annotation_id(action) ?
+            [{ annotation_id: action.annotation_id, subtask_key: ulabel.get_current_subtask_key() }] :
+            [];
     const targets = [...own, ...(action.affected ?? [])];
     const boxes: ULabelContainingBox[] = [];
     for (const { annotation_id, subtask_key } of targets) {
@@ -747,12 +834,12 @@ function get_action_boxes(ulabel: ULabel, action: ULabelAction): ULabelContainin
  * none remain) when none of them is in view.
  *
  * @param ulabel ULabel instance
- * @param action the undone/redone action
- * @param boxes_before boxes of its annotations before the undo/redo
+ * @param actions the undone/redone actions (several for a batch)
+ * @param boxes_before boxes of their annotations before the undo/redo
  */
-function fly_to_action_change(ulabel: ULabel, action: ULabelAction, boxes_before: ULabelContainingBox[]) {
-    if (!ulabel.config.fly_to_on_undo || IN_PROGRESS.includes(action.act_type)) return;
-    const boxes_after = get_action_boxes(ulabel, action);
+function fly_to_actions_change(ulabel: ULabel, actions: ULabelAction[], boxes_before: ULabelContainingBox[]) {
+    if (!ulabel.config.fly_to_on_undo || actions.every((action) => IN_PROGRESS.includes(action.act_type))) return;
+    const boxes_after = actions.flatMap((action) => get_action_boxes(ulabel, action));
     ulabel.fly_to_boxes_if_offscreen(boxes_after.length > 0 ? boxes_after : boxes_before);
 }
 
@@ -769,7 +856,7 @@ function undo_action(ulabel: ULabel, action: ULabelAction) {
     const annotation_id = action.annotation_id!;
 
     // For some actions like delete_annotations_in_polygon, the annotation may no longer exist
-    if (annotation_id in annotations) {
+    if (action_owns_annotation_id(action) && annotation_id in annotations) {
         const annotation = annotations[annotation_id];
 
         // Revert the annotation's last edited info
@@ -828,6 +915,12 @@ function undo_action(ulabel: ULabel, action: ULabelAction) {
             break;
         case "delete_counterparts":
             ulabel.delete_counterparts__undo(undo_payload);
+            break;
+        case "set_counterparts_class":
+            ulabel.set_counterparts_class__undo(undo_payload);
+            break;
+        case "apply_merge_option":
+            ulabel.apply_merge_option__undo(undo_payload);
             break;
         case "create_nonspatial_annotation":
             ulabel.create_nonspatial_annotation__undo(annotation_id);
@@ -924,6 +1017,12 @@ export function redo_action(ulabel: ULabel, action: ULabelAction) {
             break;
         case "delete_counterparts":
             ulabel.delete_counterparts__redo(annotation_id, redo_payload);
+            break;
+        case "set_counterparts_class":
+            ulabel.set_counterparts_class__redo(annotation_id, redo_payload);
+            break;
+        case "apply_merge_option":
+            ulabel.apply_merge_option__redo(annotation_id, redo_payload);
             break;
         case "create_nonspatial_annotation":
             ulabel.create_nonspatial_annotation(annotation_id, redo_payload);

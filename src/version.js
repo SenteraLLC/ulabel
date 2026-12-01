@@ -1,1 +1,1 @@
-export const ULABEL_VERSION = "0.31.1";
+export const ULABEL_VERSION = "0.34.0";
