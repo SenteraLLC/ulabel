@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented here.
 
-## [0.34.0] - Nov 19th, 2026
+## [0.34.0] - Dec 1st, 2026
 #### Added
 - The selection bulk menu now covers the remaining single-annotation items except `Details`, each one undo step:
   - `Set class in <subtask>`, `Erase pixels from <subtask>` and `Delete <n> annotations from <subtask>` act on every selected annotation's counterparts (`<n>` counts distinct counterparts), and are undone from the target subtask.
