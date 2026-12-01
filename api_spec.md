@@ -742,7 +742,7 @@ An `annotation_meta` key whose value, an array of `ULabelMergeOption`, lists hos
 
 ```javascript
 type ULabelMergeOption = {
-    id: string,            // unique among the annotation's options
+    id: string,            // unique per operation across the target subtask (see below)
     label: string,         // context-menu text, e.g. "Merge into GT"
     subtask_key: string,   // subtask holding the targets
     mask: { counts: number[], size: [number, number] }, // COCO RLE over the full image ([height, width])
@@ -750,7 +750,7 @@ type ULabelMergeOption = {
 }
 ```
 
-Each `targets` entry matches the annotations with that id or sharing that [`annotation_link_meta_key`](#annotation_link_meta_key) value, on the same frame as the annotation carrying the option (annotations on other frames are ignored). An option with empty `targets` adds the mask as a new bitmask, the same way `Copy to` would: its class follows `Copy to`'s rules (never asking), and it is linked back to the source as a copy (`copied_from`). An option applies only when every listed entry matches at least one live bitmask (a listed target that was deleted drops the option), the target subtask is another, writable subtask, and the mask has the image's dimensions; otherwise it is not shown. Options with a repeated `id` after the first are ignored. Give alternative options distinct labels: the selection menu groups options by label and takes each annotation's first option per label. Every copy and paste drops this entry from the copy's `annotation_meta`.
+Each `targets` entry matches the annotations with that id or sharing that [`annotation_link_meta_key`](#annotation_link_meta_key) value, on the same frame as the annotation carrying the option (annotations on other frames are ignored). An option with empty `targets` adds the mask as a new bitmask, the same way `Copy to` would: its class follows `Copy to`'s rules (never asking), and it is linked back to the source as a copy (`copied_from`). An option applies only when every listed entry matches at least one live bitmask (a listed target that was deleted drops the option), the target subtask is another, writable subtask, and the mask has the image's dimensions; otherwise it is not shown. An `id` identifies one merge operation into its `subtask_key`, across every annotation, not just among one annotation's options: give each distinct operation its own id (e.g. derived from the source and target ids). Reusing an id is how several annotations share one operation (e.g. two predictions offering the same combined merge); when options with the same `subtask_key` and `id` are applied together, only the first runs and the rest are skipped, even if their masks or targets differ. Within one annotation, options with a repeated `id` after the first are ignored. Give alternative options distinct labels: the selection menu groups options by label and takes each annotation's first option per label. Every copy and paste drops this entry from the copy's `annotation_meta`.
 
 ### `confidence_card_classes`
 How many classes the confidence card shown on hover lists. The card always shows the annotation's top class and its confidence; values above `1` add up to `confidence_card_classes - 1` more classes below it, highest confidence first, skipping classes with a confidence of `0`. Default is `1` (top class only). The `Details` context-menu panel always lists every non-zero confidence when more than one class has one.

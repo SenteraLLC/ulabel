@@ -240,3 +240,4 @@ Make non-spatial (whole-image, global) annotations usable for image classificati
 - [x] Subtask option `single_nonspatial_annotation` (one classification answer per subtask): at most one live whole-image annotation per frame / one global per file. Blocks create (`+`, API) and restore while filled; extra loaded annotations are kept with a warning. Jest + e2e, docs; demo GT uses it.
 - [ ] Placeholder chip for an empty single-answer subtask: picking a class creates the annotation.
 - [x] Fix: `set_class_color(s)` didn't recolour whole-image / global chips (chips read the stale `class_defs` colour). Chips now read `color_info`, and `_apply_class_color` keeps `class_defs` in step. Jest + e2e.
+- [x] Docs (review P2): merge-option `id` identifies one operation across the whole target subtask; reusing it across annotations shares/dedupes the operation (api_spec.md + `index.d.ts`).

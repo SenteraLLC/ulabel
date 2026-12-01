@@ -272,7 +272,10 @@ export type BrushOverlapMode = "none" | "exclude" | "overwrite";
  * `targets`, the mask is added as a new object, with the class and `copied_from` link Copy to would give it.
  */
 export type ULabelMergeOption = {
-    /** Unique per target subtask; options sharing an id apply once in a bulk merge. */
+    /**
+     * Identifies one merge operation into `subtask_key`, across all annotations: give distinct operations distinct ids.
+     * Options sharing `subtask_key` and `id` apply once in a bulk merge (the first wins), even if their masks differ.
+     */
     id: string;
     /** Context menu text. */
     label: string;
