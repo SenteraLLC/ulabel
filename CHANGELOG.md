@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented here.
 
-## [Unreleased]
+## [0.34.1] - Dec 1st, 2026
 #### Changed
 - Import individual `turf` modules rather than broadly to reduce bundle size
 - Playwright e2e test optimizations
