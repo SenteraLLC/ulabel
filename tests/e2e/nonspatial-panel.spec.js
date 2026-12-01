@@ -30,8 +30,34 @@ test.describe("Whole-image chip panel", () => {
 
         await expect(page.locator("#reclf__pred-1")).toHaveCount(0);
         await expect(page.locator("#delete__pred-1")).toHaveCount(0);
-        await expect(page.locator("#fad_st__gt a.add-glob-button")).toBeVisible();
         await expect(page.locator("#fad_st__pred a.add-glob-button")).toBeHidden();
+    });
+
+    test("a single-answer subtask only offers + while it has no answer", async ({ page }) => {
+        await wait_for_ulabel_init(page, "/image-classification.html");
+        const add_button = page.locator("#fad_st__gt a.add-glob-button");
+        const gt_ids = () => page.evaluate(() => {
+            const gt = window.ulabel.subtasks.gt.annotations;
+            return gt.ordering.filter((id) => !gt.access[id].deprecated);
+        });
+
+        await expect(add_button).toBeHidden();
+        await page.evaluate(() => window.ulabel.create_nonspatial_annotation());
+        expect(await gt_ids()).toEqual(["gt-1"]);
+
+        await page.locator("#delete__gt-1").click();
+        await expect(add_button).toBeVisible();
+        await add_button.click();
+        await expect(add_button).toBeHidden();
+        const ids = await gt_ids();
+        expect(ids).toHaveLength(1);
+        expect(ids[0]).not.toBe("gt-1");
+        expect(await page.evaluate(() => window.ulabel.can_restore_annotation("gt-1"))).toBe(false);
+
+        // Undoing the add frees the answer again
+        await page.evaluate(() => window.ulabel.undo());
+        await expect(add_button).toBeVisible();
+        expect(await page.evaluate(() => window.ulabel.can_restore_annotation("gt-1"))).toBe(true);
     });
 
     test("hovering a chip lists the runner-up confidences", async ({ page }) => {

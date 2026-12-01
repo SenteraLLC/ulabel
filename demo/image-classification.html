@@ -55,6 +55,8 @@
                         "allowed_modes": ["whole-image"],
                         "resume_from": [whole_image("gt-1", [{ "class_id": 1, "confidence": 1 }], "Checked by a reviewer.")],
                         "focus_active_class": true,
+                        // One answer per image: "+" is hidden while GT has a label
+                        "single_nonspatial_annotation": true,
                     },
                     "pred": {
                         "display_name": "Pred",

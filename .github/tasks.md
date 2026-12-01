@@ -235,4 +235,7 @@ Make non-spatial (whole-image, global) annotations usable for image classificati
 - [x] `nonspatial_notes` config option (default `true`): `false` hides the note field; existing notes are kept and submitted. Jest + e2e, docs.
 - [x] Fix: key events from a note textarea stop at the container so keybinds don't fire while typing; `Escape` blurs the note. e2e in `nonspatial-panel.spec.js`.
 - [x] Fix (review P2): a note blurs if its chip's subtask can't be entered (annotation in progress elsewhere), and the change handler only saves after entering the chip's subtask. e2e in `nonspatial-panel.spec.js`.
+- [x] Chip delete button draws its × as a centred SVG instead of the off-centre `&#215;` glyph.
 - [x] `Show current subtask only` checkbox in the chip panel header (2+ subtasks); `nonspatial_panel_current_subtask_only` config default, user choice saved in localStorage; `set_nonspatial_panel_current_subtask_only()`. Jest + e2e, docs.
+- [x] Subtask option `single_nonspatial_annotation` (one classification answer per subtask): at most one live whole-image annotation per frame / one global per file. Blocks create (`+`, API) and restore while filled; extra loaded annotations are kept with a warning. Jest + e2e, docs; demo GT uses it.
+- [ ] Placeholder chip for an empty single-answer subtask: picking a class creates the annotation.

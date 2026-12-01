@@ -24,6 +24,8 @@ export class ULabelSubtask {
 
     public canvas_fid!: string;
     public single_class_mode!: boolean;
+    /** At most one live whole-image annotation per frame, or one global annotation (one classification answer). */
+    public single_nonspatial_annotation: boolean = false;
     public state!: {
         active_id: string;
         annotation_mode: string;
@@ -128,6 +130,7 @@ export class ULabelSubtask {
         ret.focus_active_class = subtask_json["focus_active_class"] === true;
         ret.focus_edited = subtask_json["focus_edited"] === true;
         ret.focus_deprecated = subtask_json["focus_deprecated"] === true;
+        ret.single_nonspatial_annotation = subtask_json["single_nonspatial_annotation"] === true;
         if ("inactive_opacity" in subtask_json && typeof subtask_json["inactive_opacity"] == "number") {
             ret.inactive_opacity = Math.min(Math.max(subtask_json["inactive_opacity"], 0.0), 1.0);
         }

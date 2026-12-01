@@ -1620,10 +1620,15 @@ div#${prntid} div.ns_chip a.fad_button {
    text-decoration: none;
    font-size: 12px;
 }
+div#${prntid} div.ns_chip a.fad_button {
+   display: flex;
+   align-items: center;
+   justify-content: center;
+}
 div#${prntid} div.nonspatial_group a.add-glob-button {
    display: none;
 }
-div#${prntid} div.nonspatial_group.active:not(.edit_locked) a.add-glob-button {
+div#${prntid} div.nonspatial_group.active:not(.edit_locked):not(.answer_taken) a.add-glob-button {
    display: inline-block;
 }
 div#${prntid} div.nonspatial_group a.add-glob-button:hover,

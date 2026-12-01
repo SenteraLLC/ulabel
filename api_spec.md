@@ -349,7 +349,8 @@ Every annotation session requires at least one subtask. Each subtask has its own
         "resume_from": null,
         "task_meta": null,
         "annotation_meta": null,
-        "read_only": false
+        "read_only": false,
+        "single_nonspatial_annotation": false
     }
 }
 ```
@@ -391,6 +392,12 @@ Whole-image and global annotations are shown as chips in a small "Image labels" 
 - Right-clicking a chip, or using its buttons, switches to the chip's subtask first.
 - The panel header collapses the panel; the choice is remembered in `localStorage`. See also [`set_nonspatial_panel_collapsed`](#set_nonspatial_panel_collapsedcollapsed).
 - With more than one such subtask, the header's `Show current subtask only` checkbox shows only the current subtask's chips. Its initial state is [`nonspatial_panel_current_subtask_only`](#nonspatial_panel_current_subtask_only); the user's choice is then remembered in `localStorage`. See also [`set_nonspatial_panel_current_subtask_only`](#set_nonspatial_panel_current_subtask_onlycurrent_only).
+
+**One answer per subtask.** Set `"single_nonspatial_annotation": true` on a subtask to treat its whole-image / global annotations as a single answer, like a radio classification: at most one live whole-image annotation per frame, or one global annotation, which covers every frame. Spatial annotations in the subtask are not limited.
+
+- While the answer is given, `+` is hidden and `create_nonspatial_annotation()` adds nothing. Change the answer with the chip's change-class button, or delete it to free the slot.
+- Restore (`can_restore_annotation` / `restore_annotation`) is refused while another live answer covers the same frame. Undo/redo is not limited.
+- Loaded data (`resume_from`, `set_annotations`) that already has several answers for a frame is kept as is, with a console warning; new answers are blocked until the extras are removed.
 
 #### Bitmask annotations
 

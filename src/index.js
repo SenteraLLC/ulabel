@@ -103,6 +103,9 @@ import {
     update_nonspatial_panel,
     set_nonspatial_panel_collapsed,
     set_nonspatial_panel_current_subtask_only,
+    can_add_nonspatial_annotation,
+    is_nonspatial_answer_taken,
+    warn_extra_nonspatial_annotations,
 } from "../build/nonspatial";
 import { get_idd_string } from "../build/html_builder";
 import { SubmitButtons } from "../build/toolbox_items/submit_buttons";
@@ -660,6 +663,7 @@ export class ULabel {
                 }
             }
         }
+        warn_extra_nonspatial_annotations(ul, subtask_key);
     }
 
     static initialize_subtasks(ul) {
@@ -4908,6 +4912,7 @@ export class ULabel {
         const deprecated_by = annotation?.["deprecated_by"];
         if (deprecated_by?.["human"] !== true) return false;
         if (Object.entries(deprecated_by).some(([key, value]) => key !== "human" && value)) return false;
+        if (is_nonspatial_answer_taken(this, this.get_current_subtask_key(), annotation)) return false;
         const spatial_payload = annotation["spatial_payload"];
         switch (annotation["spatial_type"]) {
             case "delete_polygon":
@@ -5333,6 +5338,13 @@ export class ULabel {
 
     create_nonspatial_annotation(annotation_id = null, redo_payload = null) {
         const current_subtask = this.get_current_subtask();
+        if (
+            redo_payload === null &&
+            !can_add_nonspatial_annotation(this, this.get_current_subtask_key(), current_subtask["state"]["annotation_mode"])
+        ) {
+            log_message("This subtask allows one whole-image/global annotation, and it already has one.", LogLevel.INFO, true);
+            return;
+        }
         // A new annotation would be hidden by an active isolation
         this.isolate_annotation(null);
         let redoing = false;

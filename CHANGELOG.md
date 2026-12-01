@@ -22,6 +22,7 @@ All notable changes to this project will be documented here.
   - New `nonspatial_panel_position` config option (default `"top-right"`) and `set_nonspatial_panel_collapsed(collapsed)`. The panel collapses from its header and remembers it.
   - New `nonspatial_notes` config option (default `true`). `false` hides the note field; existing notes are kept and submitted.
   - A `Show current subtask only` checkbox in the panel header (with more than one such subtask) shows only the current subtask's chips. New `nonspatial_panel_current_subtask_only` config option (default `false`) sets its initial state; the user's choice is remembered. New `set_nonspatial_panel_current_subtask_only(current_only)`.
+  - New `single_nonspatial_annotation` subtask option (default `false`): one answer per subtask, i.e. at most one live whole-image annotation per frame, or one global annotation. `+`, `create_nonspatial_annotation()` and Restore are blocked while the answer is given; loaded extras are kept with a console warning.
   - New `image-classification.html` demo.
 
 #### Changed

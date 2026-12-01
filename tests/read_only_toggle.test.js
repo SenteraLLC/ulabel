@@ -318,6 +318,55 @@ describe("non-spatial rows", () => {
         localStorage.clear();
     });
 
+    test("single_nonspatial_annotation allows one live answer per frame", () => {
+        const ulabel = make_panel_ulabel();
+        const gt = ulabel.subtasks.gt;
+        gt.single_nonspatial_annotation = true;
+        gt.state.annotation_mode = "whole-image";
+        ulabel.state.current_frame = 0;
+        add_whole_image(ulabel, "w1", { frame: 0 });
+        const deleted = { deprecated: true, deprecated_by: { human: true } };
+        add_whole_image(ulabel, "same_frame", { ...deleted, frame: 0 });
+        add_whole_image(ulabel, "other_frame", { ...deleted, frame: 1 });
+        add_whole_image(ulabel, "global", { ...deleted, spatial_type: "global" });
+        gt.annotations.access.bbox = { ...make_bbox("bbox"), ...deleted };
+        gt.annotations.ordering.push("bbox");
+
+        ulabel.create_nonspatial_annotation();
+        expect(gt.annotations.ordering).toHaveLength(5);
+        expect(ulabel.can_restore_annotation("same_frame")).toBe(false);
+        expect(ulabel.can_restore_annotation("global")).toBe(false);
+        expect(ulabel.can_restore_annotation("other_frame")).toBe(true);
+        expect(ulabel.can_restore_annotation("bbox")).toBe(true);
+
+        gt.single_nonspatial_annotation = false;
+        expect(ulabel.can_restore_annotation("same_frame")).toBe(true);
+    });
+
+    test("single_nonspatial_annotation keeps extra loaded answers and warns", () => {
+        const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+        const whole_image = (id) => ({
+            id,
+            spatial_type: "whole-image",
+            classification_payloads: [{ class_id: 1, confidence: 1.0 }],
+            frame: null,
+        });
+        const ulabel = make_ulabel({
+            subtasks: {
+                gt: {
+                    display_name: "GT",
+                    classes,
+                    allowed_modes: ["whole-image"],
+                    resume_from: [whole_image("a"), whole_image("b")],
+                    single_nonspatial_annotation: true,
+                },
+            },
+        });
+        expect(ulabel.subtasks.gt.annotations.ordering).toEqual(["a", "b"]);
+        expect(warn.mock.calls.some(([message]) => String(message).includes("single_nonspatial_annotation"))).toBe(true);
+        warn.mockRestore();
+    });
+
     test("re-render with or without their controls", () => {
         const ulabel = make_panel_ulabel();
         const annotation = add_whole_image(ulabel, "w1");

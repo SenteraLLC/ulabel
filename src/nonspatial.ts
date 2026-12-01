@@ -11,6 +11,7 @@ import { ULabelAnnotation, NONSPATIAL_MODES } from "./annotation";
 import { get_class_confidences } from "./annotation_operators";
 import { is_annotation_isolated_out } from "./isolate";
 import { get_local_storage_item, set_local_storage_item } from "./utilities";
+import { log_message, LogLevel } from "./error_logging";
 import { WHOLE_IMAGE_SVG, GLOBAL_SVG } from "../src/blobs";
 
 export const NONSPATIAL_PANEL_POSITIONS = ["top-left", "top-right", "bottom-left", "bottom-right"] as const;
@@ -18,6 +19,8 @@ export type NonspatialPanelPosition = typeof NONSPATIAL_PANEL_POSITIONS[number];
 
 const COLLAPSED_STORAGE_KEY = "ulabel_nonspatial_panel_collapsed";
 const CURRENT_ONLY_STORAGE_KEY = "ulabel_nonspatial_panel_current_subtask_only";
+// Drawn rather than a "×" glyph, whose side bearings push it off-centre
+const DELETE_SVG = `<svg width="6" height="6" viewBox="0 0 8 8" aria-hidden="true"><path d="M1 1L7 7M7 1L1 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>`;
 
 function escape_html(text: string): string {
     return text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
@@ -117,9 +120,62 @@ export function get_nonspatial_annotation_color(
 export function is_nonspatial_annotation_shown(ulabel: ULabel, annotation: ULabelAnnotation, subtask_key: string): boolean {
     if (annotation.deprecated) return false;
     if (is_annotation_isolated_out(ulabel, annotation, subtask_key)) return false;
+    const frame = get_nonspatial_frame(annotation);
+    return frame === null || frame === ulabel.state.current_frame;
+}
+
+type NonspatialSlotQuery = Pick<ULabelAnnotation, "spatial_type" | "frame"> & { id?: string | null };
+
+/** The frame a non-spatial annotation applies to; null for every frame (global, single-frame data). */
+function get_nonspatial_frame(annotation: NonspatialSlotQuery): number | null {
+    if (annotation.spatial_type === "global") return null;
     const frame = annotation.frame as unknown;
-    // Global annotations and single-frame tasks have no frame
-    return frame == null || frame === "undefined" || Number(frame) === ulabel.state.current_frame;
+    return frame == null || frame === "undefined" ? null : Number(frame);
+}
+
+/**
+ * Whether a `single_nonspatial_annotation` subtask already has a live
+ * non-spatial annotation (other than this one) covering the same frame, so
+ * this one may not be added or restored. A global annotation covers every
+ * frame. Always false for spatial annotations and other subtasks.
+ */
+export function is_nonspatial_answer_taken(ulabel: ULabel, subtask_key: string, annotation: NonspatialSlotQuery): boolean {
+    const subtask = ulabel.subtasks[subtask_key];
+    if (subtask?.single_nonspatial_annotation !== true) return false;
+    if (!NONSPATIAL_MODES.includes(annotation.spatial_type!)) return false;
+    const frame = get_nonspatial_frame(annotation);
+    return subtask.annotations.ordering.some((id) => {
+        const other = subtask.annotations.access[id];
+        if (id === annotation.id || other.deprecated || !NONSPATIAL_MODES.includes(other.spatial_type!)) return false;
+        const other_frame = get_nonspatial_frame(other);
+        return frame === null || other_frame === null || frame === other_frame;
+    });
+}
+
+/** Whether `+` may add a non-spatial annotation in this mode to the subtask on the current frame. */
+export function can_add_nonspatial_annotation(ulabel: ULabel, subtask_key: string, spatial_type: string): boolean {
+    return !is_nonspatial_answer_taken(ulabel, subtask_key, {
+        spatial_type: spatial_type as ULabelAnnotation["spatial_type"],
+        frame: ulabel.state.current_frame,
+    });
+}
+
+/** Warn when loaded data already breaks `single_nonspatial_annotation`. The extras are kept. */
+export function warn_extra_nonspatial_annotations(ulabel: ULabel, subtask_key: string): void {
+    const subtask = ulabel.subtasks[subtask_key];
+    if (subtask?.single_nonspatial_annotation !== true) return;
+    const clashing = subtask.annotations.ordering.filter((id) => {
+        const annotation = subtask.annotations.access[id];
+        return !annotation.deprecated && is_nonspatial_answer_taken(ulabel, subtask_key, annotation);
+    });
+    if (clashing.length > 0) {
+        log_message(
+            `Subtask "${subtask_key}" has single_nonspatial_annotation set, but ${clashing.length} whole-image/global ` +
+            "annotations share a frame. They are kept; new ones are blocked until the extras are removed.",
+            LogLevel.WARNING,
+            true,
+        );
+    }
 }
 
 function get_chip_shape(ulabel: ULabel, annotation: ULabelAnnotation, subtask_key: string): string {
@@ -145,7 +201,7 @@ function build_chip(ulabel: ULabel, annotation: ULabelAnnotation, subtask_key: s
     if (editable) {
         main.append(
             $(`<a href="#" id="reclf__${id}" class="fad_button reclf" title="Change class">&#9998;</a>`),
-            $(`<a href="#" id="delete__${id}" class="fad_button delete" title="Delete">&#215;</a>`),
+            $(`<a href="#" id="delete__${id}" class="fad_button delete" title="Delete">${DELETE_SVG}</a>`),
         );
     }
     row.append(main);
@@ -196,6 +252,8 @@ export function draw_nonspatial_annotation(ulabel: ULabel, annotation: ULabelAnn
         rows.append(row);
     }
     update_chip(ulabel, row, annotation, key);
+    // A new chip can fill a single-answer subtask, hiding its "+"
+    update_nonspatial_panel(ulabel);
 }
 
 /**
@@ -256,6 +314,7 @@ export function update_nonspatial_panel(ulabel: ULabel): void {
             (active || has_chips);
         group.toggleClass("active", active);
         group.toggleClass("edit_locked", ulabel.is_subtask_edit_locked(key));
+        group.toggleClass("answer_taken", active && !can_add_nonspatial_annotation(ulabel, key, subtask.state.annotation_mode));
         group.toggleClass("ulabel-hidden", !shown);
         any_shown ||= shown;
     });
