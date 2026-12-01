@@ -110,8 +110,10 @@ export function get_nonspatial_annotation_color(
     const payloads = classification_payloads ?? ulabel.subtasks[key].state.id_payload;
     const top = get_nonspatial_top_class({ classification_payloads: payloads } as ULabelAnnotation);
     if (top !== null) {
-        const class_def = ulabel.subtasks[key].class_defs.find((def) => String(def.id) === String(top.class_id));
-        if (class_def?.color) return class_def.color;
+        // color_info is what set_class_color updates; class_defs only hold the loaded colour
+        const color = ulabel.color_info[top.class_id] ??
+            ulabel.subtasks[key].class_defs.find((def) => String(def.id) === String(top.class_id))?.color;
+        if (color) return color;
     }
     return ulabel.config.default_annotation_color;
 }

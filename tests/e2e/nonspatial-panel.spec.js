@@ -25,6 +25,20 @@ test.describe("Whole-image chip panel", () => {
         expect(chips.diff).toMatchObject({ visible: true, class_name: "Abstained", defocused: true });
     });
 
+    test("set_class_color recolours the chips", async ({ page }) => {
+        await wait_for_ulabel_init(page, "/image-classification.html");
+
+        const class_id = await page.evaluate(() => {
+            const id = window.ulabel.subtasks.pred.annotations.access["pred-1"].classification_payloads
+                .reduce((a, b) => (b.confidence > a.confidence ? b : a)).class_id;
+            window.ulabel.set_class_color(id, "rgb(1, 2, 3)");
+            return id;
+        });
+        expect(class_id).not.toBeUndefined();
+        await expect(page.locator("#icon__pred-1")).toHaveCSS("background-color", "rgb(1, 2, 3)");
+        await expect(page.locator("#icon__gt-1")).toHaveCSS("background-color", "rgb(1, 2, 3)");
+    });
+
     test("read-only chips have no edit controls and the add button only shows on the current subtask", async ({ page }) => {
         await wait_for_ulabel_init(page, "/image-classification.html");
 

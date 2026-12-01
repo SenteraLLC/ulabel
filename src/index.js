@@ -2419,6 +2419,12 @@ export class ULabel {
      */
     _apply_class_color(class_id, color) {
         this.color_info[class_id] = color;
+        // Keep the class definitions in step, for anything reading them
+        for (const subtask of Object.values(this.subtasks)) {
+            for (const class_def of subtask["class_defs"] ?? []) {
+                if (String(class_def["id"]) === String(class_id)) class_def["color"] = color;
+            }
+        }
 
         // Toolbox swatch for this class
         const button_color_square = document.querySelector(`#${this.config["toolbox_id"]}_sel_${class_id} > div`);

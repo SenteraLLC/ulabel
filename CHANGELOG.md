@@ -39,6 +39,7 @@ All notable changes to this project will be documented here.
 
 #### Fixed
 - Typing in a whole-image / global note no longer triggers ULabel keybinds (e.g. switching annotation mode or undoing an annotation). `Escape` leaves the note.
+- `set_class_color` / `set_class_colors` (and the toolbox colour picker) now recolour whole-image / global chips. The subtasks' `class_defs` colours are kept in step too.
 
 ## [0.33.0] - Nov 13th, 2026
 #### Added

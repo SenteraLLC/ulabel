@@ -80,6 +80,17 @@ describe("set_class_color", () => {
         ulabel.set_class_color(1, "#abcdef");
         expect(ulabel.redraw_all_annotations).toHaveBeenCalledTimes(1);
     });
+
+    test("recolours whole-image chips and the class definitions", () => {
+        const ulabel = new ULabel(mock_config);
+        scaffold_dom(ulabel);
+        const payloads = [{ class_id: 1, confidence: 0.9 }, { class_id: 2, confidence: 0.1 }];
+
+        ulabel.set_class_color(1, "#123456", false);
+
+        expect(ulabel.get_non_spatial_annotation_color(payloads, "st")).toBe("#123456");
+        expect(ulabel.subtasks.st.class_defs.find((def) => def.id === 1).color).toBe("#123456");
+    });
 });
 
 describe("set_class_colors", () => {
