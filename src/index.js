@@ -44,7 +44,7 @@ import { ULabelMask, is_raw_mask_payload } from "../build/mask_utils";
 import { get_active_class_id, get_local_storage_item, set_local_storage_item } from "../build/utilities";
 import { set_active_class, get_selected_class_id, set_focus_active_class, set_focus_edited, set_focus_deprecated, set_defocused_opacity, can_annotation_be_class } from "../build/active_class";
 import { show_context_menu, hide_context_menu, is_context_menu_open } from "../build/context_menu";
-import { isolate_annotation, is_annotation_isolated_out } from "../build/isolate";
+import { isolate_annotation, isolate_annotations, is_annotation_isolated_out, release_isolated_annotations } from "../build/isolate";
 import {
     is_annotation_selected,
     get_selected_annotation_ids,
@@ -89,6 +89,24 @@ import {
     set_counterparts_class__undo,
     set_counterparts_class__redo,
 } from "../build/counterparts";
+import {
+    get_merge_options,
+    apply_merge_options,
+    apply_merge_option__undo,
+    apply_merge_option__redo,
+} from "../build/merge";
+import {
+    get_nonspatial_annotation_color,
+    draw_nonspatial_annotation,
+    redraw_nonspatial_annotations,
+    clear_nonspatial_annotation,
+    update_nonspatial_panel,
+    set_nonspatial_panel_collapsed,
+    set_nonspatial_panel_current_subtask_only,
+    can_add_nonspatial_annotation,
+    is_nonspatial_answer_taken,
+    warn_extra_nonspatial_annotations,
+} from "../build/nonspatial";
 import { get_idd_string } from "../build/html_builder";
 import { SubmitButtons } from "../build/toolbox_items/submit_buttons";
 
@@ -103,8 +121,6 @@ import { v4 as uuidv4 } from "uuid";
 
 import {
     COLORS,
-    WHOLE_IMAGE_SVG,
-    GLOBAL_SVG,
     FRONT_Z_INDEX,
     BACK_Z_INDEX,
     OVERLAY_BELOW_ANNOTATIONS_Z_INDEX,
@@ -647,6 +663,7 @@ export class ULabel {
                 }
             }
         }
+        warn_extra_nonspatial_annotations(ul, subtask_key);
     }
 
     static initialize_subtasks(ul) {
@@ -709,7 +726,7 @@ export class ULabel {
                 fly_to_idx: null,
                 // The last non-delete class selected; what class focus follows
                 selected_class_id: ul.subtasks[subtask_key]["class_ids"][0] ?? null,
-                isolated_annid: null,
+                isolated_annids: null,
                 selected_ids: new Set(),
                 defocused_opacity: raw_subtask["defocused_opacity"] ?? DEFAULT_DEFOCUSED_OPACITY,
                 // Cache of the layer opacity slider, synced by readjust_subtask_opacities
@@ -1254,6 +1271,7 @@ export class ULabel {
         }
         $("#" + this.config["container_id"] + " .deprecated-focus-banner")
             .toggleClass("ulabel-hidden", this.get_current_subtask()?.["focus_deprecated"] !== true);
+        update_nonspatial_panel(this);
     }
 
     /**
@@ -1307,6 +1325,8 @@ export class ULabel {
             // A layer at opacity 0 is hidden, and hidden annotations can't stay selected
             if (opacity === 0) refresh_selection(this, st_key);
         }
+        // Hidden layers hide their non-spatial chips too
+        update_nonspatial_panel(this);
     }
 
     /**
@@ -1351,15 +1371,8 @@ export class ULabel {
         }
         subtask["read_only"] = read_only;
 
-        // Non-spatial rows bake their read-only controls in at creation
-        for (const annotation_id of subtask["annotations"]["ordering"]) {
-            const annotation = subtask["annotations"]["access"][annotation_id];
-            if (!NONSPATIAL_MODES.includes(annotation["spatial_type"])) continue;
-            if ($(`div#${this.get_nonspatial_annotation_element_id(annotation_id)}`).length === 0) continue;
-            this.clear_nonspatial_annotation(annotation_id);
-            const svg_obj = annotation["spatial_type"] === "whole-image" ? WHOLE_IMAGE_SVG : GLOBAL_SVG;
-            this.draw_nonspatial_annotation(annotation, svg_obj, subtask_key);
-        }
+        // Non-spatial chips rebuild with or without their edit controls
+        redraw_nonspatial_annotations(this, subtask_key);
     }
 
     /**
@@ -1402,11 +1415,24 @@ export class ULabel {
     }
 
     /**
+     * Isolate several annotations in a subtask (hide all others), or pass `null`
+     * (or `[]`) to show all again. View-only: not recorded, does not mark edited.
+     *
+     * @param {string[]|null} annotation_ids
      * @param {string|null} subtask_key defaults to the current subtask
-     * @returns {string|null} the isolated annotation id, if any
+     * @param {boolean} redraw
+     * @returns {boolean} whether the request was accepted
      */
-    get_isolated_annotation_id(subtask_key = null) {
-        return this.subtasks[subtask_key ?? this.get_current_subtask_key()]?.["state"]["isolated_annid"] ?? null;
+    isolate_annotations(annotation_ids, subtask_key = null, redraw = true) {
+        return isolate_annotations(this, annotation_ids, subtask_key, redraw);
+    }
+
+    /**
+     * @param {string|null} subtask_key defaults to the current subtask
+     * @returns {string[]} the isolated annotation ids (empty when nothing is isolated)
+     */
+    get_isolated_annotation_ids(subtask_key = null) {
+        return [...(this.subtasks[subtask_key ?? this.get_current_subtask_key()]?.["state"]["isolated_annids"] ?? [])];
     }
 
     /**
@@ -1806,14 +1832,25 @@ export class ULabel {
         }
         let new_name = el.attr("amdname");
         $("#" + this.config["toolbox_id"] + " .current_mode").html(new_name);
-        const current_stk = this.get_current_subtask_key();
-        const current_st = this.get_current_subtask();
-        $(`div.frame_annotation_dialog:not(.fad_st__${current_stk})`).removeClass("active");
-        if (["whole-image", "global"].includes(current_st["state"]["annotation_mode"])) {
-            $(`div.frame_annotation_dialog.fad_st__${current_stk}`).addClass("active");
-        } else {
-            $("div.frame_annotation_dialog").removeClass("active");
-        }
+        update_nonspatial_panel(this);
+    }
+
+    /**
+     * Collapse or expand the whole-image/global annotation chip panel.
+     * The choice persists in local storage.
+     * @param {boolean} collapsed
+     */
+    set_nonspatial_panel_collapsed(collapsed) {
+        set_nonspatial_panel_collapsed(this, collapsed === true);
+    }
+
+    /**
+     * Show only the current subtask's whole-image/global annotations in the chip
+     * panel, or every subtask's. The choice persists in local storage.
+     * @param {boolean} current_only
+     */
+    set_nonspatial_panel_current_subtask_only(current_only) {
+        set_nonspatial_panel_current_subtask_only(this, current_only === true);
     }
 
     toggle_delete_class_id_in_toolbox() {
@@ -2382,6 +2419,12 @@ export class ULabel {
      */
     _apply_class_color(class_id, color) {
         this.color_info[class_id] = color;
+        // Keep the class definitions in step, for anything reading them
+        for (const subtask of Object.values(this.subtasks)) {
+            for (const class_def of subtask["class_defs"] ?? []) {
+                if (String(class_def["id"]) === String(class_id)) class_def["color"] = color;
+            }
+        }
 
         // Toolbox swatch for this class
         const button_color_square = document.querySelector(`#${this.config["toolbox_id"]}_sel_${class_id} > div`);
@@ -2418,25 +2461,7 @@ export class ULabel {
     }
 
     get_non_spatial_annotation_color(clf_payload, subtask = null) {
-        if (this.config["allow_soft_id"]) {
-            // not currently supported;
-            return this.config["default_annotation_color"];
-        }
-        let crst = this.get_current_subtask_key();
-        if (subtask != null) {
-            crst = subtask;
-        }
-        let col_payload = JSON.parse(JSON.stringify(this.subtasks[crst]["state"]["id_payload"])); // BOOG
-        if (clf_payload != null) {
-            col_payload = clf_payload;
-        }
-
-        for (let i = 0; i < col_payload.length; i++) {
-            if (col_payload[i]["confidence"] > 0) {
-                return this.subtasks[crst]["class_defs"][i]["color"];
-            }
-        }
-        return this.config["default_annotation_color"];
+        return get_nonspatial_annotation_color(this, clf_payload, subtask);
     }
 
     // ================= Drawing Functions =================
@@ -3011,62 +3036,28 @@ export class ULabel {
         }
     }
 
-    draw_nonspatial_annotation(annotation_object, svg_obj, subtask = null) {
-        if (subtask === null) {
-            subtask = this.get_current_subtask_key();
-        }
-        const annotation_id = annotation_object["id"];
-        const element_id = this.get_nonspatial_annotation_element_id(annotation_id);
-        const is_read_only = this.subtasks[subtask].is_read_only();
-        const note_readonly_attr = is_read_only ? " readonly" : "";
-        const reclf_button = is_read_only ?
-            "" :
-            `<div class="fad_inp_container button frst">
-                        <a href="#" id="reclf__${annotation_id}" class="fad_button reclf"></a>
-                    </div><!--
-                    -->`;
-        const delete_button = is_read_only ?
-            "" :
-            `<div class="fad_inp_container button">
-                        <a href="#" id="delete__${annotation_id}" class="fad_button delete">&#215;</a>
-                    </div>`;
-        if ($(`div#${element_id}`).length === 0) {
-            $(`div#fad_st__${subtask} div.fad_annotation_rows`).append(`
-            <div id="row__${annotation_id}" class="fad_row">
-                <div class="fad_buttons">
-                    <div class="fad_inp_container text">
-                        <textarea id="note__${annotation_id}" class="nonspatial_note" placeholder="Notes..."${note_readonly_attr}>${annotation_object["text_payload"]}</textarea>
-                    </div><!--
-                    -->${reclf_button}${delete_button}
-                </div><!--
-                --><div id="icon__${annotation_id}" class="fad_type_icon invert-this-svg" style="background-color: ${this.get_non_spatial_annotation_color(annotation_object["classification_payloads"], subtask)};">
-                    ${svg_obj}
-                </div>
-            </div>
-            `);
-        } else {
-            $(`textarea#note__${annotation_id}`).val(annotation_object["text_payload"]);
-            $(`div#icon__${annotation_id}`).css("background-color", this.get_non_spatial_annotation_color(annotation_object["classification_payloads"], subtask));
-        }
-    }
-
     clear_nonspatial_annotation(annotation_id) {
-        $(`div#row__${annotation_id}`).remove();
+        clear_nonspatial_annotation(this, annotation_id);
     }
 
     draw_whole_image_annotation(annotation_object, subtask = null) {
-        this.draw_nonspatial_annotation(annotation_object, WHOLE_IMAGE_SVG, subtask);
+        draw_nonspatial_annotation(this, annotation_object, subtask);
     }
 
     draw_global_annotation(annotation_object, subtask = null) {
-        this.draw_nonspatial_annotation(annotation_object, GLOBAL_SVG, subtask);
+        draw_nonspatial_annotation(this, annotation_object, subtask);
     }
 
     draw_annotation(annotation_object, offset = null, subtask = null) {
-        // Deprecated annotations are drawn only under deprecated focus, and never as note rows
+        // Non-spatial chips are rebuilt per subtask, which applies their visibility rules
+        if (subtask !== "demo" && NONSPATIAL_MODES.includes(annotation_object["spatial_type"])) {
+            redraw_nonspatial_annotations(this, subtask ?? this.get_current_subtask_key());
+            return;
+        }
+        // Deprecated annotations are drawn only under deprecated focus
         if (
             annotation_object["deprecated"] &&
-            (subtask === "demo" || !this.subtasks[subtask]?.["focus_deprecated"] || NONSPATIAL_MODES.includes(annotation_object["spatial_type"]))
+            (subtask === "demo" || !this.subtasks[subtask]?.["focus_deprecated"])
         ) return;
         // Isolated-out annotations are hidden outright, never dimmed
         if (is_annotation_isolated_out(this, annotation_object, subtask)) return;
@@ -3082,9 +3073,6 @@ export class ULabel {
                 log_message("Attempted to draw demo annotation on non-demo canvas.", LogLevel.ERROR);
             }
             context = this.state["demo_canvas_context"];
-        } else if (NONSPATIAL_MODES.includes(annotation_object["spatial_type"])) {
-            // Draw nonspatial annotations on the front context
-            context = this.subtasks[subtask]["state"]["front_context"];
         } else {
             // Draw spatial annotations on their own canvas
             context = this.subtasks[subtask]["state"]["annotation_contexts"][annotation_object["canvas_id"]]["context"];
@@ -3116,12 +3104,6 @@ export class ULabel {
                 break;
             case "bitmask":
                 this.draw_bitmask(annotation_object, context, offset);
-                break;
-            case "whole-image":
-                this.draw_whole_image_annotation(annotation_object, subtask);
-                break;
-            case "global":
-                this.draw_global_annotation(annotation_object, subtask);
                 break;
             default:
                 log_message(
@@ -3296,12 +3278,7 @@ export class ULabel {
     redraw_all_annotations_in_subtask(subtask, offset = null, nonspatial_only = false) {
         // Clear the canvas
         this.clear_front_canvas(subtask);
-        // Handle redrawing of nonspatial annotations
-        for (const annid of this.subtasks[subtask]["annotations"]["ordering"]) {
-            if (NONSPATIAL_MODES.includes(this.subtasks[subtask]["annotations"]["access"][annid]["spatial_type"])) {
-                this.draw_annotation(this.subtasks[subtask]["annotations"]["access"][annid], offset, subtask);
-            }
-        }
+        redraw_nonspatial_annotations(this, subtask);
         // Handle redraw of each annotation context
         if (!nonspatial_only) {
             for (const canvas_id in this.subtasks[subtask]["state"]["annotation_contexts"]) {
@@ -4189,9 +4166,7 @@ export class ULabel {
         const current_subtask = this.get_current_subtask();
         // Undoing a creation bypasses delete_annotation; the isolation must
         // not outlive its target
-        if (current_subtask["state"]["isolated_annid"] === annotation_id) {
-            this.isolate_annotation(null);
-        }
+        this.release_isolated_annotation(annotation_id);
         if (annotation_id in current_subtask["annotations"]["access"]) {
             // Remove the annotation from access
             delete current_subtask["annotations"]["access"][annotation_id];
@@ -4200,16 +4175,21 @@ export class ULabel {
         }
     }
 
-    // Clear a subtask's isolation when its target has just been deprecated
+    // Drop an annotation from a subtask's isolation when it has just been deprecated
     // by a path that bypasses delete_annotation (bitmask strokes, undo/redo)
     release_isolation_if_deprecated(annotation_id, subtask_key = null) {
         subtask_key = subtask_key ?? this.get_current_subtask_key();
         const subtask = this.subtasks[subtask_key];
-        if (subtask["state"]["isolated_annid"] !== annotation_id) return;
+        if (!subtask["state"]["isolated_annids"]?.includes(annotation_id)) return;
         const annotation = subtask["annotations"]["access"][annotation_id];
         if (annotation === undefined || (annotation["deprecated"] && !subtask["focus_deprecated"])) {
-            this.isolate_annotation(null, subtask_key);
+            this.release_isolated_annotation(annotation_id, subtask_key);
         }
+    }
+
+    // Drop an annotation from a subtask's isolation; the last one leaving shows all again
+    release_isolated_annotation(annotation_id, subtask_key = null, redraw = true) {
+        release_isolated_annotations(this, annotation_id, subtask_key, redraw);
     }
 
     // Remove all recorded events associated with a specific annotation id
@@ -4464,6 +4444,8 @@ export class ULabel {
         let idd_niu = $("#" + idd_niu_id);
         if (nonspatial) {
             let new_home = $(`#reclf__${active_ann}`);
+            // Fall back to the chip when it has no class button
+            if (new_home.length === 0) new_home = $(`#row__${active_ann}`);
             let fad_st = $(`#fad_st__${stkey} div.front_dialogs`);
             // Centre the pie over the reclf button (28px tall)
             const ofst = -100 + 14;
@@ -4744,8 +4726,8 @@ export class ULabel {
         return find_counterparts(this, annotation_id, source_key, target_key);
     }
 
-    delete_counterparts(annotation_id, source_key, target_key, erase = null) {
-        return delete_counterparts(this, annotation_id, source_key, target_key, erase);
+    delete_counterparts(annotation_id, source_key, target_key, erase = null, switch_to_target = true) {
+        return delete_counterparts(this, annotation_id, source_key, target_key, erase, switch_to_target);
     }
 
     delete_counterparts__undo(undo_payload) {
@@ -4760,8 +4742,8 @@ export class ULabel {
         return get_counterpart_class_changes(this, annotation_id, source_key, target_key);
     }
 
-    set_counterparts_class(annotation_id, source_key, target_key) {
-        return set_counterparts_class(this, annotation_id, source_key, target_key);
+    set_counterparts_class(annotation_id, source_key, target_key, switch_to_target = true) {
+        return set_counterparts_class(this, annotation_id, source_key, target_key, switch_to_target);
     }
 
     set_counterparts_class__undo(undo_payload) {
@@ -4770,6 +4752,22 @@ export class ULabel {
 
     set_counterparts_class__redo(annotation_id, redo_payload) {
         return set_counterparts_class__redo(this, annotation_id, redo_payload);
+    }
+
+    get_merge_options(annotation_id, source_key = null) {
+        return get_merge_options(this, annotation_id, source_key);
+    }
+
+    apply_merge_options(merges, overlap = "none", source_key = null, switch_to_target = true) {
+        return apply_merge_options(this, merges, overlap, source_key, switch_to_target);
+    }
+
+    apply_merge_option__undo(undo_payload) {
+        return apply_merge_option__undo(this, undo_payload);
+    }
+
+    apply_merge_option__redo(annotation_id, redo_payload) {
+        return apply_merge_option__redo(this, annotation_id, redo_payload);
     }
 
     move_annotation__undo(annotation_id, undo_payload) {
@@ -4861,10 +4859,8 @@ export class ULabel {
         if (this.state["context_menu_annid"] === annotation_id) {
             this.hide_context_menu();
         }
-        // Deleting the isolated annotation must bring the others back
-        if (current_subtask["state"]["isolated_annid"] === annotation_id) {
-            this.isolate_annotation(null);
-        }
+        // A deleted annotation leaves the isolation; the last one leaving shows all again
+        this.release_isolated_annotation(annotation_id);
 
         // Deprecate the annotation and redraw it
         mark_deprecated(annotations[annotation_id], true);
@@ -4922,6 +4918,7 @@ export class ULabel {
         const deprecated_by = annotation?.["deprecated_by"];
         if (deprecated_by?.["human"] !== true) return false;
         if (Object.entries(deprecated_by).some(([key, value]) => key !== "human" && value)) return false;
+        if (is_nonspatial_answer_taken(this, this.get_current_subtask_key(), annotation)) return false;
         const spatial_payload = annotation["spatial_payload"];
         switch (annotation["spatial_type"]) {
             case "delete_polygon":
@@ -5347,6 +5344,13 @@ export class ULabel {
 
     create_nonspatial_annotation(annotation_id = null, redo_payload = null) {
         const current_subtask = this.get_current_subtask();
+        if (
+            redo_payload === null &&
+            !can_add_nonspatial_annotation(this, this.get_current_subtask_key(), current_subtask["state"]["annotation_mode"])
+        ) {
+            log_message("This subtask allows one whole-image/global annotation, and it already has one.", LogLevel.INFO, true);
+            return;
+        }
         // A new annotation would be hidden by an active isolation
         this.isolate_annotation(null);
         let redoing = false;
@@ -7014,9 +7018,7 @@ export class ULabel {
     finish_annotation__undo(annotation_id) {
         const current_subtask = this.get_current_subtask();
         // The isolation must not outlive its target
-        if (current_subtask["state"]["isolated_annid"] === annotation_id) {
-            this.isolate_annotation(null);
-        }
+        this.release_isolated_annotation(annotation_id);
         // Deprecate the annotation
         mark_deprecated(current_subtask["annotations"]["access"][annotation_id], true);
     }

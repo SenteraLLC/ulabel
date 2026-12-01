@@ -221,19 +221,155 @@ describe("brush gates", () => {
 });
 
 describe("non-spatial rows", () => {
-    test("re-render with or without their controls", () => {
-        const ulabel = make_ulabel();
-        document.body.innerHTML = "<div id=\"fad_st__gt\"><div class=\"fad_annotation_rows\"></div></div>";
+    function add_whole_image(ulabel, id, overrides = {}) {
         const annotation = {
-            id: "w1",
+            id,
             spatial_type: "whole-image",
             spatial_payload: null,
             classification_payloads: [{ class_id: 1, confidence: 1.0 }],
             text_payload: "note",
             deprecated: false,
+            frame: null,
+            ...overrides,
         };
-        ulabel.subtasks.gt.annotations.access.w1 = annotation;
-        ulabel.subtasks.gt.annotations.ordering.push("w1");
+        ulabel.subtasks.gt.annotations.access[id] = annotation;
+        ulabel.subtasks.gt.annotations.ordering.push(id);
+        return annotation;
+    }
+
+    function make_panel_ulabel() {
+        const ulabel = make_ulabel();
+        document.body.innerHTML =
+            "<div id=\"container\"><div id=\"fad_st__gt\"><div class=\"fad_annotation_rows\"></div></div></div>";
+        return ulabel;
+    }
+
+    test("colour and label come from the highest-confidence class", () => {
+        const ulabel = make_panel_ulabel();
+        add_whole_image(ulabel, "w1", {
+            classification_payloads: [{ class_id: 1, confidence: 0.1 }, { class_id: 2, confidence: 0.9 }],
+        });
+        ulabel.draw_annotation(ulabel.subtasks.gt.annotations.access.w1, null, "gt");
+        expect($("#icon__w1").css("background-color")).toBe("red");
+        expect($("#row__w1 .ns_chip_class").text()).toBe("Weed");
+        expect($("#row__w1 .ns_chip_score").text()).toBe("0.90");
+    });
+
+    test("defocused chips are dimmed, not removed", () => {
+        const ulabel = make_panel_ulabel();
+        add_whole_image(ulabel, "w1");
+        ulabel.is_annotation_defocused = jest.fn(() => true);
+        ulabel.subtasks.gt.state.defocused_opacity = 0.3;
+        ulabel.draw_annotation(ulabel.subtasks.gt.annotations.access.w1, null, "gt");
+        expect($("#row__w1").hasClass("ns_defocused")).toBe(true);
+        expect($("#row__w1").css("display")).not.toBe("none");
+    });
+
+    test("redraw drops chips for deleted and other-frame annotations", () => {
+        const ulabel = make_panel_ulabel();
+        add_whole_image(ulabel, "w1");
+        add_whole_image(ulabel, "w2", { frame: 3 });
+        const deleted = add_whole_image(ulabel, "w3");
+        ulabel.draw_annotation(ulabel.subtasks.gt.annotations.access.w1, null, "gt");
+        expect($("#row__w2")).toHaveLength(0);
+        expect($("#row__w3")).toHaveLength(1);
+
+        deleted.deprecated = true;
+        ulabel.state.current_frame = 3;
+        ulabel.draw_annotation(ulabel.subtasks.gt.annotations.access.w1, null, "gt");
+        expect($("#row__w3")).toHaveLength(0);
+        expect($("#row__w2")).toHaveLength(1);
+    });
+
+    test("nonspatial_notes: false hides the note field but keeps the note", () => {
+        const ulabel = make_panel_ulabel();
+        ulabel.config.nonspatial_notes = false;
+        const annotation = add_whole_image(ulabel, "w1");
+        ulabel.draw_annotation(annotation, null, "gt");
+        expect($("#row__w1")).toHaveLength(1);
+        expect($("#note__w1")).toHaveLength(0);
+        expect($("#reclf__w1")).toHaveLength(1);
+        expect(annotation.text_payload).toBe("note");
+    });
+
+    test("current-subtask-only follows the config default until the user picks", () => {
+        localStorage.clear();
+        const ulabel = make_ulabel({ nonspatial_panel_current_subtask_only: true });
+        document.body.innerHTML = `<div id="container"><div class="nonspatial_panel">
+            <div id="fad_st__gt" class="nonspatial_group" data-subtask="gt"><div class="fad_annotation_rows"></div></div>
+            <div id="fad_st__pred" class="nonspatial_group" data-subtask="pred"><div class="fad_annotation_rows"></div></div>
+        </div></div>`;
+        ulabel.is_subtask_hidden = jest.fn(() => false);
+        const shown = () => ["gt", "pred"].filter((key) => !$(`#fad_st__${key}`).hasClass("ulabel-hidden"));
+
+        const gt_annotation = add_whole_image(ulabel, "w1");
+        const pred_annotation = { ...gt_annotation, id: "p1" };
+        ulabel.subtasks.pred.annotations.access.p1 = pred_annotation;
+        ulabel.subtasks.pred.annotations.ordering.push("p1");
+        ulabel.draw_annotation(gt_annotation, null, "gt");
+        ulabel.draw_annotation(pred_annotation, null, "pred");
+        expect(shown()).toEqual(["gt"]);
+
+        ulabel.set_nonspatial_panel_current_subtask_only(false);
+        expect(shown()).toEqual(["gt", "pred"]);
+        // The saved choice now wins over the config default
+        ulabel.draw_annotation(pred_annotation, null, "pred");
+        expect(shown()).toEqual(["gt", "pred"]);
+        localStorage.clear();
+    });
+
+    test("single_nonspatial_annotation allows one live answer per frame", () => {
+        const ulabel = make_panel_ulabel();
+        const gt = ulabel.subtasks.gt;
+        gt.single_nonspatial_annotation = true;
+        gt.state.annotation_mode = "whole-image";
+        ulabel.state.current_frame = 0;
+        add_whole_image(ulabel, "w1", { frame: 0 });
+        const deleted = { deprecated: true, deprecated_by: { human: true } };
+        add_whole_image(ulabel, "same_frame", { ...deleted, frame: 0 });
+        add_whole_image(ulabel, "other_frame", { ...deleted, frame: 1 });
+        add_whole_image(ulabel, "global", { ...deleted, spatial_type: "global" });
+        gt.annotations.access.bbox = { ...make_bbox("bbox"), ...deleted };
+        gt.annotations.ordering.push("bbox");
+
+        ulabel.create_nonspatial_annotation();
+        expect(gt.annotations.ordering).toHaveLength(5);
+        expect(ulabel.can_restore_annotation("same_frame")).toBe(false);
+        expect(ulabel.can_restore_annotation("global")).toBe(false);
+        expect(ulabel.can_restore_annotation("other_frame")).toBe(true);
+        expect(ulabel.can_restore_annotation("bbox")).toBe(true);
+
+        gt.single_nonspatial_annotation = false;
+        expect(ulabel.can_restore_annotation("same_frame")).toBe(true);
+    });
+
+    test("single_nonspatial_annotation keeps extra loaded answers and warns", () => {
+        const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+        const whole_image = (id) => ({
+            id,
+            spatial_type: "whole-image",
+            classification_payloads: [{ class_id: 1, confidence: 1.0 }],
+            frame: null,
+        });
+        const ulabel = make_ulabel({
+            subtasks: {
+                gt: {
+                    display_name: "GT",
+                    classes,
+                    allowed_modes: ["whole-image"],
+                    resume_from: [whole_image("a"), whole_image("b")],
+                    single_nonspatial_annotation: true,
+                },
+            },
+        });
+        expect(ulabel.subtasks.gt.annotations.ordering).toEqual(["a", "b"]);
+        expect(warn.mock.calls.some(([message]) => String(message).includes("single_nonspatial_annotation"))).toBe(true);
+        warn.mockRestore();
+    });
+
+    test("re-render with or without their controls", () => {
+        const ulabel = make_panel_ulabel();
+        const annotation = add_whole_image(ulabel, "w1");
         ulabel.draw_whole_image_annotation(annotation, "gt");
         expect($("#delete__w1")).toHaveLength(1);
 

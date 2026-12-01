@@ -10,9 +10,27 @@ import type { ULabel } from "../index";
 import { NightModeCookie } from "./cookies";
 import { DELETE_MODES, NONSPATIAL_MODES } from "./annotation";
 import { set_local_storage_item } from "./utilities";
+import { show_nonspatial_hover_card, hide_nonspatial_hover_card } from "./nonspatial";
 import { AnnotationResizeItem, SMALL_ANNOTATION_SIZE, LARGE_ANNOTATION_SIZE, INCREMENT_ANNOTATION_SIZE } from "./toolbox";
 
 const ULABEL_NAMESPACE = ".ulabel";
+
+/**
+ * Make a non-spatial chip's subtask current, so the class pie, delete, notes
+ * and context menu act on it. Returns the chip's annotation id, or null when
+ * the switch isn't possible mid-annotation.
+ */
+function enter_chip_subtask(ulabel: ULabel, element: Element): string | null {
+    const row = $(element).closest("div.ns_chip");
+    const subtask_key = row.attr("data-subtask");
+    const row_id = row.attr("id");
+    if (subtask_key === undefined || row_id === undefined) return null;
+    if (subtask_key !== ulabel.get_current_subtask_key()) {
+        if (ulabel.get_current_subtask().state.is_in_progress) return null;
+        ulabel.set_subtask(subtask_key);
+    }
+    return row_id.substring("row__".length);
+}
 
 /** Whether a keyboard/clipboard event originates from a text field, where the browser should keep its default behavior. */
 function is_text_input_target(target: EventTarget | null): boolean {
@@ -340,7 +358,7 @@ function handle_keydown_event(
             ulabel.hide_id_dialog();
         } else if (current_subtask.state.selected_ids.size > 0 && !current_subtask.state.is_in_progress) {
             ulabel.clear_selection();
-        } else if (current_subtask.state.isolated_annid != null) {
+        } else if (current_subtask.state.isolated_annids != null) {
             ulabel.isolate_annotation(null);
         } else if (current_subtask.state.is_in_erase_mode) {
             // If in erase or brush mode, cancel the brush
@@ -620,8 +638,9 @@ export function create_ulabel_listeners(
 
     $(document).on(
         "click" + ULABEL_NAMESPACE,
-        "div.fad_row.add a.add-glob-button",
-        () => {
+        "div.nonspatial_group a.add-glob-button",
+        (click_event) => {
+            click_event.preventDefault();
             if (ulabel.is_subtask_edit_locked()) return;
             ulabel.create_nonspatial_annotation();
         },
@@ -634,67 +653,107 @@ export function create_ulabel_listeners(
     );
 
     $(document).on(
-        "focus" + ULABEL_NAMESPACE,
-        "textarea.nonspatial_note",
-        () => $("div.frame_annotation_dialog.active").addClass("permopen"),
+        "click" + ULABEL_NAMESPACE,
+        "div.nonspatial_panel a.ns_panel_toggle",
+        (click_event) => {
+            click_event.preventDefault();
+            const panel = $(click_event.currentTarget).closest("div.nonspatial_panel");
+            ulabel.set_nonspatial_panel_collapsed(!panel.hasClass("ns_collapsed"));
+        },
     );
 
     $(document).on(
-        "focusout" + ULABEL_NAMESPACE,
+        "change" + ULABEL_NAMESPACE,
+        "div.nonspatial_panel input.ns_current_only_toggle",
+        (change_event) => {
+            ulabel.set_nonspatial_panel_current_subtask_only((change_event.target as HTMLInputElement).checked);
+        },
+    );
+
+    $(document).on(
+        "focus" + ULABEL_NAMESPACE,
         "textarea.nonspatial_note",
-        () => $("div.frame_annotation_dialog.permopen").removeClass("permopen"),
+        (focus_event) => {
+            if ((focus_event.target as HTMLTextAreaElement).readOnly) return;
+            // Can't switch to the chip's subtask mid-annotation, so don't allow editing its note
+            if (enter_chip_subtask(ulabel, focus_event.target) === null) focus_event.target.blur();
+        },
+    );
+
+    // Typing in a note must not reach the keybind handlers on document/window
+    $("#" + ulabel.config.container_id).on(
+        "keydown" + ULABEL_NAMESPACE + " keypress" + ULABEL_NAMESPACE + " keyup" + ULABEL_NAMESPACE,
+        "textarea.nonspatial_note",
+        (key_event) => {
+            key_event.stopPropagation();
+            if (key_event.type === "keydown" && key_event.key === "Escape") key_event.target.blur();
+        },
     );
 
     $(document).on(
         "change" + ULABEL_NAMESPACE,
         "textarea.nonspatial_note",
         (change_event) => {
-            if (ulabel.is_subtask_edit_locked()) return;
-            const text_payload_anno_id = change_event.target.id.substring("note__".length);
-            ulabel.edit_text_payload(text_payload_anno_id, change_event.target.value);
+            const annotation_id = enter_chip_subtask(ulabel, change_event.target);
+            if (annotation_id === null || ulabel.is_subtask_edit_locked()) return;
+            ulabel.edit_text_payload(annotation_id, change_event.target.value);
         },
     );
 
     $(document).on(
         "click" + ULABEL_NAMESPACE,
-        "a.fad_button.delete",
+        "div.ns_chip a.fad_button.delete",
         (click_event) => {
-            if (ulabel.is_subtask_edit_locked()) return;
-            ulabel.delete_annotation(click_event.target.id.substring("delete__".length));
+            click_event.preventDefault();
+            const annotation_id = enter_chip_subtask(ulabel, click_event.target);
+            if (annotation_id === null || ulabel.is_subtask_edit_locked()) return;
+            hide_nonspatial_hover_card(ulabel);
+            ulabel.delete_annotation(annotation_id);
         },
     );
 
     $(document).on(
         "click" + ULABEL_NAMESPACE,
-        "a.fad_button.reclf",
+        "div.ns_chip a.fad_button.reclf",
         (click_event) => {
-            if (ulabel.is_subtask_edit_locked()) return;
-            // Show idd
-            ulabel.show_id_dialog(
-                click_event.pageX!,
-                click_event.pageY!,
-                click_event.target.id.substring("reclf__".length),
-                true,
-            );
+            click_event.preventDefault();
+            const annotation_id = enter_chip_subtask(ulabel, click_event.target);
+            if (annotation_id === null || ulabel.is_subtask_edit_locked()) return;
+            ulabel.show_id_dialog(click_event.pageX!, click_event.pageY!, annotation_id, true);
+        },
+    );
+
+    $(document).on(
+        "contextmenu" + ULABEL_NAMESPACE,
+        "div.fad_annotation_rows div.ns_chip",
+        (context_event) => {
+            context_event.preventDefault();
+            if (ulabel.get_current_subtask().state.active_id != null) return;
+            const annotation_id = enter_chip_subtask(ulabel, context_event.currentTarget);
+            if (annotation_id === null) return;
+            hide_nonspatial_hover_card(ulabel);
+            ulabel.show_context_menu(annotation_id, context_event.clientX!, context_event.clientY!);
         },
     );
 
     $(document).on(
         "mouseenter" + ULABEL_NAMESPACE,
-        "div.fad_annotation_rows div.fad_row",
+        "div.fad_annotation_rows div.ns_chip",
         (mouse_event) => {
-            // Track the hovered row as the edit candidate
-            ulabel.suggest_edits(
-                null,
-                $(mouse_event.currentTarget).attr("id")!.substring("row__".length),
-            );
+            const row = $(mouse_event.currentTarget);
+            const subtask_key = row.attr("data-subtask")!;
+            const annotation_id = row.attr("id")!.substring("row__".length);
+            if (!ulabel.is_context_menu_open()) show_nonspatial_hover_card(ulabel, annotation_id, subtask_key);
+            // Only the current subtask tracks an edit candidate
+            if (subtask_key === ulabel.get_current_subtask_key()) ulabel.suggest_edits(null, annotation_id);
         },
     );
 
     $(document).on(
         "mouseleave" + ULABEL_NAMESPACE,
-        "div.fad_annotation_rows div.fad_row",
+        "div.fad_annotation_rows div.ns_chip",
         () => {
+            hide_nonspatial_hover_card(ulabel);
             // A clicked-open id dialog is its own interaction; don't yank it away
             if (ulabel.get_current_subtask()["state"]["idd_visible"]) {
                 return;
@@ -853,6 +912,7 @@ export function remove_ulabel_listeners(
     // Remove jquery event listeners with the ulabel namespace
     $(document).off(ULABEL_NAMESPACE);
     $(window).off(ULABEL_NAMESPACE);
+    $("#" + ulabel.config.container_id).off(ULABEL_NAMESPACE);
     $(".id_dialog").off(ULABEL_NAMESPACE);
 
     // Go through each resize observer and disconnect them

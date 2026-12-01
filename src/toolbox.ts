@@ -153,10 +153,6 @@ export class Toolbox {
             width: 100% !important;
         }
 
-        .full_ulabel_container_.toolbox-collapsed div.frame_annotation_dialog {
-            display: none !important;
-        }
-
         .toolbox-collapse-btn {
             position: absolute;
             top: 0;
@@ -276,7 +272,7 @@ export class Toolbox {
 
     public setup_toolbox_html(
         ulabel: ULabel,
-        frame_annotation_dialogs: string,
+        nonspatial_panel: string,
         images: string,
         ULABEL_VERSION: string,
     ): string {
@@ -292,7 +288,7 @@ export class Toolbox {
         // Setup base div and ULabel version header
         let toolbox_html = `
         <div class="${container_class}">
-            ${frame_annotation_dialogs}
+            ${nonspatial_panel}
             <div id="${ulabel.config["annbox_id"]}" class="annbox_cls">
                 <div id="${ulabel.config["imwrap_id"]}" class="imwrap_cls ${ulabel.config["imgsz_class"]}">
                     ${images}
