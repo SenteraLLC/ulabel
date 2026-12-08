@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented here.
 
+## [0.34.2] - Dec 8th, 2026
+#### Changed
+- Publish to npm with [trusted publishing](https://docs.npmjs.com/trusted-publishers) (OIDC) instead of an npm token;
+  releases now include provenance attestations. The publish workflow runs on Node 24.
+
 ## [0.34.1] - Dec 1st, 2026
 #### Changed
 - Import individual `turf` modules rather than broadly to reduce bundle size
