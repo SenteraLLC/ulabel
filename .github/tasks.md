@@ -1,5 +1,14 @@
 ## Tasks
 
+## npm trusted publishing (OIDC)
+
+- [x] `publish.yml`: `id-token: write` permission, Node 24, no npm cache, drop `NPM_PUBLISH_TOKEN`.
+- [x] Validate with actionlint.
+- [x] Bump to 0.34.2 (package, lockfile, `src/version.js`) and changelog entry; lint + build pass.
+- [ ] (Maintainer, npmjs.com) Add trusted publisher `SenteraLLC/ulabel` + `publish.yml` with
+  `npm publish` allowed, within 2 days of the next release.
+- [ ] (Maintainer, after first OIDC publish) Disallow tokens; revoke token and delete secret.
+
 ## Embedder overlay canvases (CVML-194)
 
 - [x] Named overlay z-index constants in `src/blobs.js`.

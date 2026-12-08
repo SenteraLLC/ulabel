@@ -8,6 +8,10 @@ on:
       - main
   workflow_dispatch:
 
+permissions:
+  id-token: write # Required for npm trusted publishing (OIDC)
+  contents: read
+
 jobs:
   publish:
     # Only run if PR was merged (or manual dispatch)
@@ -21,9 +25,9 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          # Trusted publishing needs Node >= 22.14 / npm >= 11.5.1
+          node-version: '24'
           registry-url: 'https://registry.npmjs.org'
-          cache: 'npm'
 
       - name: Install dependencies
         run: npm ci
@@ -33,5 +37,3 @@ jobs:
 
       - name: Publish to npm
         run: npm publish
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_PUBLISH_TOKEN }}
