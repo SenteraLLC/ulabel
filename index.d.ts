@@ -534,6 +534,12 @@ export class ULabel {
         last_move: JQuery.TriggeredEvent;
         /** Client point of a selection click while the hover outline is held off. */
         hover_suppressed_at: [number, number] | null;
+        /**
+         * Whether the latest right mousedown landed during an in-progress annotation.
+         * The `contextmenu` that follows is skipped, since on Windows it fires after
+         * the mouseup has already finished the annotation.
+         */
+        right_press_in_annotation: boolean;
         current_frame: number;
         // Global annotation state
         current_subtask: string;

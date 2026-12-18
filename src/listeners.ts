@@ -495,13 +495,16 @@ export function create_ulabel_listeners(
 
     // Right-click opens the context menu for the hovered annotation. While an
     // annotation is in progress button 2 belongs to the draw (mouseup finishes
-    // a polyline), so no menu then.
+    // a polyline), so no menu then. On Windows contextmenu fires after that
+    // mouseup has cleared active_id, hence the flag from the mousedown.
     annbox.on(
         "contextmenu" + ULABEL_NAMESPACE,
         (context_event) => {
             context_event.preventDefault();
+            const right_press_in_annotation = ulabel.state.right_press_in_annotation;
+            ulabel.state.right_press_in_annotation = false;
             const state = ulabel.get_current_subtask()["state"];
-            if (state["active_id"] != null || state["idd_visible"]) return;
+            if (right_press_in_annotation || state["active_id"] != null || state["idd_visible"]) return;
             // The mousedown just before this dismissed any open menu (and its
             // hover), so re-resolve the candidate under the cursor. The menu
             // target is highlighted even right after a selection click.

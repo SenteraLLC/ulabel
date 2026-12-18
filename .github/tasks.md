@@ -1,5 +1,14 @@
 ## Tasks
 
+## Right-click finishing a polyline opens the context menu (Windows)
+
+- [x] Record on right mousedown whether it finishes an in-progress annotation
+  (`state.right_press_in_annotation`); the canvas `contextmenu` handler consumes it, since
+  Windows fires `contextmenu` after the `mouseup` that finished the polyline.
+- [x] e2e test dispatching mousedown/mouseup/contextmenu in Windows order (fails without fix).
+- [x] Lint, build, jest, related e2e specs.
+- [x] Bump to 0.34.3 (package, lockfile, `src/version.js`) and changelog entry.
+
 ## npm trusted publishing (OIDC)
 
 - [x] `publish.yml`: `id-token: write` permission, Node 24, no npm cache, drop `NPM_PUBLISH_TOKEN`.
