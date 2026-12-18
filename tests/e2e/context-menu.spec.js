@@ -170,6 +170,32 @@ test.describe("context menu", () => {
         expect(in_progress).toBe(false);
     });
 
+    test("right-click finishing a polyline opens no menu when contextmenu follows mouseup", async ({ page }) => {
+        await wait_for_ulabel_init(page);
+        await page.click("a#md-btn--polyline");
+        await page.mouse.click(200, 200);
+        await page.mouse.click(300, 200);
+        await page.mouse.move(300, 300);
+        await page.mouse.click(300, 300);
+        // Windows fires contextmenu after mouseup, once the polyline is already finished
+        await page.evaluate(() => {
+            const target = document.elementFromPoint(300, 300);
+            const init = { bubbles: true, cancelable: true, clientX: 300, clientY: 300, button: 2 };
+            target.dispatchEvent(new MouseEvent("mousedown", { ...init, buttons: 2 }));
+            target.dispatchEvent(new MouseEvent("mouseup", init));
+            target.dispatchEvent(new MouseEvent("contextmenu", init));
+        });
+        await page.waitForTimeout(150);
+
+        expect(await get_annotation_count(page)).toBe(1);
+        expect(await page.evaluate(() => window.ulabel.get_current_subtask().state.is_in_progress)).toBe(false);
+        await expect(page.locator(MENU)).toBeHidden();
+
+        // A later right-click on the finished polyline still opens the menu
+        await right_click(page, [250, 200]);
+        await expect(page.locator(MENU)).toBeVisible();
+    });
+
     test("read-only subtask offers Isolate and Details only", async ({ page }) => {
         await wait_for_ulabel_init(page, "/read-only.html");
         const opened = await page.evaluate(() => window.ulabel.show_context_menu("ro-bbox-1", 300, 300));

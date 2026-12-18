@@ -864,6 +864,8 @@ export class ULabel {
             last_move: null,
             // Client point of a selection click; the hover outline stays off until the mouse leaves it
             hover_suppressed_at: null,
+            // Whether the latest right mousedown landed during an in-progress annotation
+            right_press_in_annotation: false,
             current_frame: 0,
 
             // Overlay snapshot + rAF flag used to keep in-progress bitmask moves cheap
@@ -8234,6 +8236,7 @@ export class ULabel {
             return;
         }
         const drag_key = ULabel.get_drag_key_start(mouse_event, this);
+        this.state["right_press_in_annotation"] = drag_key === "right";
         if (drag_key != null) {
             // Suppress browser defaults (e.g. middle-click auto-scroll)
             mouse_event.preventDefault();
