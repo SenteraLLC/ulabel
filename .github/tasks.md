@@ -7,6 +7,7 @@
   Windows fires `contextmenu` after the `mouseup` that finished the polyline.
 - [x] e2e test dispatching mousedown/mouseup/contextmenu in Windows order (fails without fix).
 - [x] Lint, build, jest, related e2e specs.
+- [x] Bump to 0.34.3 (package, lockfile, `src/version.js`) and changelog entry.
 
 ## npm trusted publishing (OIDC)
 

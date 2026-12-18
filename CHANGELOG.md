@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented here.
 
+## [0.34.3] - Dec 18th, 2026
+#### Fixed
+- Right-clicking to finish a polyline no longer opens the context menu on Windows, where `contextmenu` fires after
+  the `mouseup` that finishes the polyline.
+
 ## [0.34.2] - Dec 8th, 2026
 #### Changed
 - Publish to npm with [trusted publishing](https://docs.npmjs.com/trusted-publishers) (OIDC) instead of an npm token;
